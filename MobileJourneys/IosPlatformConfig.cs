@@ -66,16 +66,16 @@ public sealed record IosPlatformConfig(
 	internal override AppiumDriver CreateDriver(Uri appiumServerUrl, AppiumOptions options) =>
 		new IOSDriver(appiumServerUrl, options);
 
-	internal override void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string backendUrlVariable) =>
-		_ = driver.ExecuteScript(
-			"mobile: launchApp",
-			new Dictionary<string, object>
-			{
-				["bundleId"] = AppIdentifier,
-				["arguments"] = LaunchArguments,
-				["environment"] = new Dictionary<string, string> { [backendUrlVariable] = environment.BackendUrl },
-			}
-		);
+	internal override void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string? backendUrlVariable)
+	{
+		Dictionary<string, object> launch = new() { ["bundleId"] = AppIdentifier, ["arguments"] = LaunchArguments };
+		if (backendUrlVariable is not null)
+		{
+			launch["environment"] = new Dictionary<string, string> { [backendUrlVariable] = environment.BackendUrl };
+		}
+
+		_ = driver.ExecuteScript("mobile: launchApp", launch);
+	}
 
 	internal override void TerminateApp(AppiumDriver driver) =>
 		_ = driver.ExecuteScript(
@@ -238,7 +238,7 @@ public sealed record IosPlatformConfig(
 		DependencyChecker.RequireBinary(
 			"xcrun",
 			"--version",
-			"Install Xcode command-line tools: `xcode-select --install`."
+			"Install Xcode from the App Store, with the iOS simulator runtime your fixtures use (Xcode → Settings → Components)."
 		);
 
 	/// <summary>One runtime's simulators as <c>simctl list devices -j</c> reports them.</summary>

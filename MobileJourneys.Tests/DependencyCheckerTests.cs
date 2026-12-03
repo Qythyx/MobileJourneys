@@ -21,7 +21,7 @@ public sealed class DependencyCheckerTests
 		var config = new FrameworkConfig(
 			DisplayName: "Test",
 			PlatformConfigs: [],
-			Journeys: [new JourneyDefinition(new TestEnv(), [new TestExpect()], [], [], "j")]
+			Journeys: [new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
 		);
 
 		// Either succeeds (host has appium installed) or throws InvalidOperationException
@@ -47,7 +47,7 @@ public sealed class DependencyCheckerTests
 			var config = new FrameworkConfig(
 				DisplayName: "Test",
 				PlatformConfigs: [TestFixtures.Android],
-				Journeys: [new JourneyDefinition(new TestEnv(), [new TestExpect()], [], [], "j")]
+				Journeys: [new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
 			);
 
 			Action act = () => DependencyChecker.Verify(config);
@@ -60,17 +60,5 @@ public sealed class DependencyCheckerTests
 		{
 			Environment.SetEnvironmentVariable("ANDROID_HOME", saved);
 		}
-	}
-
-	private sealed record TestEnv : IJourneyEnvironment
-	{
-		public string Name => "Test";
-
-		public string BackendUrl => "";
-	}
-
-	private sealed record TestExpect() : Expectation
-	{
-		public override void Verify(TestDriver driver) { }
 	}
 }

@@ -137,6 +137,11 @@ public static class SuiteRunner
 			Console.WriteLine($"  {path}");
 		}
 
+		if (delete)
+		{
+			ScreenshotViewer.WriteStaticAssets(config);
+		}
+
 		return delete ? 0 : 1;
 	}
 
@@ -486,7 +491,14 @@ public static class SuiteRunner
 					(deviceId, index) =>
 						Task.Run(() =>
 						{
-							var worker = new Worker(config, index + 1, deviceId, backendSetup, timings, appiumServerUrl);
+							var worker = new Worker(
+								config,
+								index + 1,
+								deviceId,
+								backendSetup,
+								timings,
+								appiumServerUrl
+							);
 							var driver = OpenSession(worker, reporter, manager, cancellationToken, out var failure);
 							if (driver is null)
 							{
@@ -749,7 +761,7 @@ public static class SuiteRunner
 						worker.Config.CreateAppiumDriver(worker.DeviceId, worker.AppiumServerUrl),
 						worker.Config,
 						manager,
-						worker.BackendSetup?.UrlVariable ?? string.Empty,
+						worker.BackendSetup?.UrlVariable,
 						worker.Timings,
 						cancellationToken
 					)

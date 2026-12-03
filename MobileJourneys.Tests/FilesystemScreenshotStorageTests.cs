@@ -38,18 +38,6 @@ public sealed class FilesystemScreenshotStorageTests
 	private static JourneyDefinition J(string name) =>
 		new(new TestJourneyEnvironment(), [new TestExpectation()], [], [], name);
 
-	private sealed record TestJourneyEnvironment : IJourneyEnvironment
-	{
-		public string Name => "Test";
-
-		public string BackendUrl => "";
-	}
-
-	private sealed record TestExpectation : Expectation
-	{
-		public override void Verify(TestDriver driver) { }
-	}
-
 	private string JourneyPath(string journeyName) => Path.Combine(_tempRoot, TestFixtures.Ios.DeviceName, journeyName);
 
 	private string FilePath(string journeyName, string fileName) => Path.Combine(JourneyPath(journeyName), fileName);

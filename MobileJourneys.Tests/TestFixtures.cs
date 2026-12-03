@@ -35,3 +35,18 @@ internal static class TestFixtures
 		0.005
 	);
 }
+
+/// <summary>A journey environment for tests that never launch the app.</summary>
+internal sealed record TestJourneyEnvironment : IJourneyEnvironment
+{
+	public string Name => "Test";
+
+	public string BackendUrl => "";
+}
+
+/// <summary>An expectation that verifies nothing.</summary>
+/// <param name="Target">The element the expectation names, which becomes part of its step's name.</param>
+internal sealed record TestExpectation(string? Target = null) : Expectation(Target)
+{
+	public override void Verify(TestDriver driver) { }
+}

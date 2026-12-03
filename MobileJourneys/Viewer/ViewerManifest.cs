@@ -88,7 +88,12 @@ internal static class ViewerManifest
 			// can build cache-busting image URLs: unchanged files keep their URL (served from the
 			// browser cache with no request), a changed file gets a new URL and is refetched.
 			var versions = new Dictionary<string, string>(StringComparer.Ordinal);
-			foreach (var (container, fileName) in config.Storage.ListStoredFiles(platform))
+			// The repository commits manifest.js, so a fixed order keeps it from churning between writes.
+			var storedFiles = config
+				.Storage.ListStoredFiles(platform)
+				.OrderBy(f => f.Container, StringComparer.Ordinal)
+				.ThenBy(f => f.FileName, StringComparer.Ordinal);
+			foreach (var (container, fileName) in storedFiles)
 			{
 				versions[$"{container}/{fileName}"] = config.Storage.FileVersion(platform, container, fileName);
 
@@ -134,8 +139,6 @@ internal static class ViewerManifest
 				}
 			}
 
-			baselines.Sort(StringComparer.Ordinal);
-			extraneous.Sort(StringComparer.Ordinal);
 			files[platform.DeviceName] = new
 			{
 				baselines,

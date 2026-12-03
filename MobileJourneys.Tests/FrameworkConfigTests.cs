@@ -10,7 +10,13 @@ public sealed class FrameworkConfigTests
 	public void FrameworkConfigPreservesAllConstructorArguments()
 	{
 		var platform = TestFixtures.Ios;
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], [], "TestJourney");
+		var journey = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation()],
+			[],
+			[],
+			"TestJourney"
+		);
 		var config = new FrameworkConfig("Display", [platform], [journey]);
 
 		_ = config.DisplayName.Should().Be("Display");
@@ -21,8 +27,8 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void FrameworkConfigThrowsOnDuplicateJourneyNames()
 	{
-		var journeyA = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], [], "Dup");
-		var journeyB = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], [], "Dup");
+		var journeyA = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
+		var journeyB = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
 
 		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Ios], [journeyA, journeyB]);
 
@@ -32,7 +38,7 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void FrameworkConfigThrowsOnFixturesSharingADeviceName()
 	{
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], [], "J");
+		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
 		var otherAvd = TestFixtures.Android with { AvdName = "Another_AVD" };
 
 		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Android, otherAvd], [journey]);
@@ -45,7 +51,7 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void FrameworkConfigThrowsOnAndroidFixturesSharingAnAvd()
 	{
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], [], "J");
+		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
 		var renamed = TestFixtures.Android with { DeviceName = "Another label", IsLightTheme = false };
 
 		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Android, renamed], [journey]);
@@ -58,7 +64,7 @@ public sealed class FrameworkConfigTests
 	{
 		static JourneyDefinition MakeJourney(string name, int steps) =>
 			new(
-				new TestEnv(),
+				new TestJourneyEnvironment(),
 				[new TestExpectation()],
 				[.. Enumerable.Range(1, steps).Select(_ => new JourneyStep(Dsl.None(), [new TestExpectation()]))],
 				[],
@@ -77,21 +83,27 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void JourneyDefinitionThrowsWhenInitialExpectIsEmpty()
 	{
-		var ctor = () => _ = new JourneyDefinition(new TestEnv(), [], [], [], "j");
+		var ctor = () => _ = new JourneyDefinition(new TestJourneyEnvironment(), [], [], [], "j");
 		_ = ctor.Should().Throw<ArgumentException>().WithParameterName("InitialExpect");
 	}
 
 	[Test]
 	public void JourneyDefinitionInitialNameDerivesFromFirstExpectationLabel()
 	{
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation("MyTarget")], [], [], "j");
+		var journey = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation("MyTarget")],
+			[],
+			[],
+			"j"
+		);
 		_ = journey.InitialName.Should().Be("TestExpectation MyTarget");
 	}
 
 	[Test]
 	public void JourneyDefinitionDefaultsInitialMaskElementsToNullWhenOmitted()
 	{
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation()], []);
+		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], []);
 		_ = journey.InitialMaskElements.Should().BeNull();
 	}
 
@@ -99,19 +111,7 @@ public sealed class FrameworkConfigTests
 	public void JourneyDefinitionPreservesInitialMaskElements()
 	{
 		string[] masks = ["Spinner", "Clock"];
-		var journey = new JourneyDefinition(new TestEnv(), [new TestExpectation()], [], masks, "j");
+		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], masks, "j");
 		_ = journey.InitialMaskElements.Should().BeSameAs(masks);
-	}
-
-	private sealed record TestEnv : IJourneyEnvironment
-	{
-		public string Name => "Test";
-
-		public string BackendUrl => "";
-	}
-
-	private sealed record TestExpectation(string? Target = null) : Expectation(Target)
-	{
-		public override void Verify(TestDriver driver) { }
 	}
 }

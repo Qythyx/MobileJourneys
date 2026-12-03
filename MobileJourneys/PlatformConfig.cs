@@ -165,7 +165,17 @@ public abstract record PlatformConfig(
 
 	// --- App lifecycle ---
 
-	internal abstract void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string backendUrlVariable);
+	/// <summary>
+	/// Launches the app in <see cref="AppLocale"/>, handing it <see cref="IJourneyEnvironment.BackendUrl"/> under
+	/// <paramref name="backendUrlVariable"/>.
+	/// </summary>
+	/// <param name="driver">The session to launch the app through.</param>
+	/// <param name="environment">The environment to launch the app with.</param>
+	/// <param name="backendUrlVariable">
+	/// The name the app reads the backend's address under, or <c>null</c> when the suite has no backend, in which
+	/// case the app is launched without an address.
+	/// </param>
+	internal abstract void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string? backendUrlVariable);
 
 	internal abstract void TerminateApp(AppiumDriver driver);
 

@@ -19,7 +19,10 @@ namespace MobileJourneys;
 /// <param name="app">The underlying Appium driver.</param>
 /// <param name="config">Platform fixture (drives platform-specific branches).</param>
 /// <param name="screenshotManager">Instance used for baseline capture and comparison.</param>
-/// <param name="backendUrlVariable">The name the app reads the backend's address under.</param>
+/// <param name="backendUrlVariable">
+/// The name the app reads the backend's address under, or <c>null</c> when the suite has no backend
+/// and the app is launched without one.
+/// </param>
 /// <param name="timings">
 /// Where this driver records how long its lookups and waits take, and the wait budget it holds
 /// every wait to.
@@ -32,7 +35,7 @@ public sealed class TestDriver(
 	AppiumDriver app,
 	PlatformConfig config,
 	ScreenshotManager screenshotManager,
-	string backendUrlVariable,
+	string? backendUrlVariable,
 	FixtureTimings timings,
 	CancellationToken cancellationToken
 )

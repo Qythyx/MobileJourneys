@@ -25,7 +25,7 @@ public static class DependencyChecker
 		RequireBinary(
 			"appium",
 			"--version",
-			"Install Appium 2.x: `npm install -g appium` (and ensure node/npm are on PATH)."
+			"Install Appium 2.x: `npm install -g appium@2` (and ensure node/npm are on PATH)."
 		);
 
 		foreach (var platformConfig in config.PlatformConfigs.GroupBy(p => p.Platform).Select(g => g.First()))

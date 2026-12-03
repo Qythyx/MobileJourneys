@@ -123,7 +123,7 @@ public sealed partial record AndroidPlatformConfig(
 	internal override AppiumDriver CreateDriver(Uri appiumServerUrl, AppiumOptions options) =>
 		new AndroidDriver(appiumServerUrl, options);
 
-	internal override void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string backendUrlVariable)
+	internal override void LaunchApp(AppiumDriver driver, IJourneyEnvironment environment, string? backendUrlVariable)
 	{
 		// Per-app locales persist on the device, so without this the app would start in whatever locale an earlier
 		// run left set.
@@ -137,16 +137,11 @@ public sealed partial record AndroidPlatformConfig(
 		);
 
 		// Android has no way to hand an app environment variables, so it travels as an intent extra.
-		List<string> amArgs =
-		[
-			"start-activity",
-			"-S",
-			"-n",
-			$"{AppIdentifier}/{ResolvedMainActivity}",
-			"--es",
-			backendUrlVariable,
-			$"'{environment.BackendUrl}'",
-		];
+		List<string> amArgs = ["start-activity", "-S", "-n", $"{AppIdentifier}/{ResolvedMainActivity}"];
+		if (backendUrlVariable is not null)
+		{
+			amArgs.AddRange(["--es", backendUrlVariable, $"'{environment.BackendUrl}'"]);
+		}
 
 		_ = driver.ExecuteScript(
 			"mobile: shell",

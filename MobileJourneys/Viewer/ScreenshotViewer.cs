@@ -30,8 +30,11 @@ public static class ScreenshotViewer
 
 	private static readonly JsonSerializerOptions ResponseOptions = new();
 
+	/// <summary>Serializes writes of the static assets.</summary>
+	private static readonly Lock AssetLock = new();
+
 	/// <summary>Guards <see cref="current"/> and the single-rerun-at-a-time rule.</summary>
-	private static readonly Lock RerunGate = new();
+	private static readonly Lock RerunLock = new();
 
 	/// <summary>
 	/// The most recent rerun, running or finished: the one a page can still address, and the one the
@@ -53,15 +56,21 @@ public static class ScreenshotViewer
 		}
 
 		var viewerDir = Path.Combine(storage.RootDir, "viewer");
-		_ = Directory.CreateDirectory(viewerDir);
-		File.WriteAllText(Path.Combine(viewerDir, "index.html"), ReadIndexHtml());
-		File.WriteAllText(Path.Combine(viewerDir, "manifest.js"), ViewerManifest.BuildJs(config));
+		// The review server handles requests concurrently, and building inside the lock makes the
+		// last write in this process reflect every change made before it.
+		lock (AssetLock)
+		{
+			_ = Directory.CreateDirectory(viewerDir);
+			File.WriteAllText(Path.Combine(viewerDir, "index.html"), ReadIndexHtml());
+			File.WriteAllText(Path.Combine(viewerDir, "manifest.js"), ViewerManifest.BuildJs(config));
+		}
 	}
 
 	/// <summary>
 	/// Serves the viewer on a local HTTP port until Ctrl+C. The manifest is rebuilt on every
 	/// page load, so the browser always sees the current on-disk state; the page's
-	/// Accept/Discard/Delete/Rerun actions call back into this server.
+	/// Accept/Discard/Delete/Rerun actions call back into this server, and each action that changes
+	/// the screenshots rewrites the static assets too.
 	/// </summary>
 	/// <param name="config">Framework configuration providing the journeys, platforms, and storage.</param>
 	/// <returns>Process exit code.</returns>
@@ -219,7 +228,7 @@ public static class ScreenshotViewer
 	private static RerunJob? FindJob(HttpListenerContext context, string parameterName)
 	{
 		var id = context.Request.QueryString[parameterName];
-		lock (RerunGate)
+		lock (RerunLock)
 		{
 			return current is { } job && job.Id == id ? job : null;
 		}
@@ -346,8 +355,7 @@ public static class ScreenshotViewer
 					);
 				}
 
-				TryRespond(context, 200, "text/plain", Encoding.UTF8.GetBytes("ok"));
-				return;
+				break;
 			}
 			case "delete-extraneous":
 			{
@@ -367,13 +375,11 @@ public static class ScreenshotViewer
 
 				storage.DeleteStoredFile(platform, request.Container, request.File);
 				storage.CleanupEmptyContainers(platform);
-				TryRespond(context, 200, "text/plain", Encoding.UTF8.GetBytes("ok"));
-				return;
+				break;
 			}
 			case "delete-all-extraneous":
 				_ = config.FindExtraneous(deleteExtraneous: true);
-				TryRespond(context, 200, "text/plain", Encoding.UTF8.GetBytes("ok"));
-				return;
+				break;
 			case "accept-all-new":
 			{
 				var platform = config.FindPlatform(
@@ -386,8 +392,7 @@ public static class ScreenshotViewer
 				}
 
 				storage.AcceptCapturesWithoutBaselines(platform, expected);
-				TryRespond(context, 200, "text/plain", Encoding.UTF8.GetBytes("ok"));
-				return;
+				break;
 			}
 			case "rerun":
 				StartRerun(context, config, storage, JsonSerializer.Deserialize<RerunRequest>(body, RequestOptions));
@@ -399,6 +404,11 @@ public static class ScreenshotViewer
 				TryRespond(context, 404, "text/plain", Encoding.UTF8.GetBytes("unknown action"));
 				return;
 		}
+
+		// The static manifest is the one the repository keeps, so it must not go on listing the
+		// failures and files an action just resolved until the next run rewrites it.
+		WriteStaticAssets(config);
+		TryRespond(context, 200, "text/plain", Encoding.UTF8.GetBytes("ok"));
 	}
 
 	/// <summary>
@@ -523,7 +533,7 @@ public static class ScreenshotViewer
 
 		var console = new RerunConsole(config);
 		var job = new RerunJob(console);
-		lock (RerunGate)
+		lock (RerunLock)
 		{
 			if (current is { Running: true })
 			{

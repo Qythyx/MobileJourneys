@@ -16,20 +16,8 @@ public sealed class FailureSummaryTests
 	[SetUp]
 	public void Reset() => FailureSummary.ResetForTest();
 
-	private sealed record TestEnv : IJourneyEnvironment
-	{
-		public string Name => "Test";
-
-		public string BackendUrl => "";
-	}
-
-	private sealed record TestExpect() : Expectation
-	{
-		public override void Verify(TestDriver driver) { }
-	}
-
 	private static TestCase MakeCase(PlatformConfig config, string journeyName) =>
-		new(config, new JourneyDefinition(new TestEnv(), [new TestExpect()], [], [], journeyName));
+		new(config, new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], journeyName));
 
 	[Test]
 	public void RecordFailureFirstCallAddsConfigEntry()

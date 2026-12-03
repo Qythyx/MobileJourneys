@@ -15,21 +15,9 @@ public sealed class JourneyTreeTests
 
 	private static JourneyStep Step(string target) => new(new TestAction(target), [new TestExpectation(target)]);
 
-	private sealed record TestJourneyEnvironment : IJourneyEnvironment
-	{
-		public string Name => "Test";
-
-		public string BackendUrl => "";
-	}
-
 	private sealed record TestAction(string? Target = null) : JourneyAction(Target)
 	{
 		public override void Execute(TestDriver driver) { }
-	}
-
-	private sealed record TestExpectation(string? Target = null) : Expectation(Target)
-	{
-		public override void Verify(TestDriver driver) { }
 	}
 
 	[Test]
