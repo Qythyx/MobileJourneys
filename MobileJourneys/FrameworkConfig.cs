@@ -57,6 +57,14 @@ public sealed record FrameworkConfig(
 	public BackendSetup? Backend { get; init; }
 
 	/// <summary>
+	/// Prepares a device for the suite's journeys through a session on it, or <c>null</c> when the suite needs
+	/// nothing prepared. Called once for each session, including one that replaces a session that died, after the
+	/// session's backend is attached and before its first journey. Like the framework's own preparation of the
+	/// device, an exception it throws ends the worker and is reported as a fault of the run.
+	/// </summary>
+	public Action<TestDriver>? PrepareDevice { get; init; }
+
+	/// <summary>
 	/// How to create the backend, and the name the app reads its address under. One value rather than
 	/// two, so a suite cannot declare a backend and then launch the app under a name it does not read
 	/// — which leaves the app waiting on a backend it never finds, with nothing to say so.

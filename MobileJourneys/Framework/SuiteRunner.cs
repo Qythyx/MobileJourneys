@@ -341,6 +341,7 @@ public static class SuiteRunner
 											group.Key,
 											[.. group],
 											config.Backend,
+											config.PrepareDevice,
 											group.Key.WaitBudget,
 											appiumServerUrl,
 											reporter,
@@ -420,6 +421,9 @@ public static class SuiteRunner
 	/// How the suite builds a backend for each of the worker's sessions, and the name the app reads its
 	/// address under, or <c>null</c> for an app that needs none.
 	/// </param>
+	/// <param name="PrepareDevice">
+	/// The suite's own preparation of the device for each of the worker's sessions, or <c>null</c> for none.
+	/// </param>
 	/// <param name="Timings">The fixture's timing record, which every session on the worker writes to.</param>
 	/// <param name="AppiumServerUrl">The address of the Appium server the worker's sessions open on.</param>
 	private sealed record Worker(
@@ -427,6 +431,7 @@ public static class SuiteRunner
 		int Index,
 		string DeviceId,
 		FrameworkConfig.BackendSetup? BackendSetup,
+		Action<TestDriver>? PrepareDevice,
 		FixtureTimings Timings,
 		Uri AppiumServerUrl
 	);
@@ -439,6 +444,7 @@ public static class SuiteRunner
 	/// <param name="config">The platform fixture to bring up.</param>
 	/// <param name="cases">The journeys selected for it.</param>
 	/// <param name="backendSetup">The suite's backend, or <c>null</c> for an app that needs none.</param>
+	/// <param name="prepareDevice">The suite's own preparation of each session's device, or <c>null</c> for none.</param>
 	/// <param name="waitBudget">How long any one wait for the app may take before its step fails.</param>
 	/// <param name="appiumServerUrl">The address of the run's Appium server.</param>
 	/// <param name="reporter">Told what each worker is doing, and when the fixture has to be abandoned.</param>
@@ -448,6 +454,7 @@ public static class SuiteRunner
 		PlatformConfig config,
 		IReadOnlyList<TestCase> cases,
 		FrameworkConfig.BackendSetup? backendSetup,
+		Action<TestDriver>? prepareDevice,
 		TimeSpan waitBudget,
 		Uri appiumServerUrl,
 		RunReporter reporter,
@@ -496,6 +503,7 @@ public static class SuiteRunner
 								index + 1,
 								deviceId,
 								backendSetup,
+								prepareDevice,
 								timings,
 								appiumServerUrl
 							);
@@ -866,7 +874,7 @@ public static class SuiteRunner
 		var live = driver;
 		try
 		{
-			worker.Config.OnBeforeTests(driver, driver.GetDeviceId());
+			PrepareDevice(driver);
 
 			while (!cancellationToken.IsCancellationRequested && queue.TryDequeue(out var testCase))
 			{
@@ -970,6 +978,13 @@ public static class SuiteRunner
 			return reason;
 		}
 
+		// The platform's settings first, then the suite's own preparation, which may launch the app.
+		void PrepareDevice(TestDriver session)
+		{
+			worker.Config.OnBeforeTests(session, session.GetDeviceId());
+			worker.PrepareDevice?.Invoke(session);
+		}
+
 		(bool Died, bool DiedWithAdbServer) CheckSessionDeath(TestDriver on, JourneyResult result)
 		{
 			var died = !result.Passed && !on.IsSessionAlive();
@@ -1017,7 +1032,7 @@ public static class SuiteRunner
 
 			try
 			{
-				worker.Config.OnBeforeTests(replacement, replacement.GetDeviceId());
+				PrepareDevice(replacement);
 			}
 			catch
 			{

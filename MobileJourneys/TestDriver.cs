@@ -41,9 +41,8 @@ public sealed class TestDriver(
 )
 {
 	/// <summary>
-	/// AutomationId the consumer's app should set on the content view immediately
-	/// below the notification banner. Used by the framework to mask out the banner
-	/// region when comparing screenshots.
+	/// A mask ID that leaves out everything below <see cref="PlatformConfig.NotificationBannerBottom"/>,
+	/// so a step compares only the notification banner. It names no element; the app need not carry it.
 	/// </summary>
 	public const string AutomationIdBelowNotification = "ScreenBelowNotification";
 
@@ -472,7 +471,7 @@ public sealed class TestDriver(
 			.ToArray();
 		var masksBelowNotification = maskElementIds.Contains(AutomationIdBelowNotification);
 
-		Rectangle[] MaskRegionsFor(Image image)
+		Rectangle[] MaskRegionsFor(Image image, bool showsBanner)
 		{
 			RecordScreenScale(image.Height, windowSize.Height);
 			var scaled = ImageHelpers.ScaleMaskRegions(
@@ -481,9 +480,14 @@ public sealed class TestDriver(
 				new System.Drawing.Size(image.Width, image.Height)
 			);
 
-			// The banner's bounds are configured in the captured image's own pixels, so this region
-			// joins the others only once they have been scaled into that same space.
-			return masksBelowNotification ? [.. scaled, BelowNotificationMask(image)] : scaled;
+			// The banner's bounds are configured in the captured image's own pixels, so these regions
+			// join the others only once they have been scaled into that same space.
+			return
+			[
+				.. scaled,
+				.. masksBelowNotification ? [BelowNotificationMask(image)] : Array.Empty<Rectangle>(),
+				.. showsBanner ? Config.GetNotificationBannerMasks(_screenScale) : [],
+			];
 		}
 
 		if (prefetchMasks)
@@ -494,7 +498,7 @@ public sealed class TestDriver(
 		if (_bannerScreenshot is { } captured)
 		{
 			_bannerScreenshot = null;
-			return screenshotManager.CompareWithBaselineAndDispose(captured, testStep, MaskRegionsFor(captured));
+			return screenshotManager.CompareWithBaselineAndDispose(captured, testStep, MaskRegionsFor(captured, true));
 		}
 
 		// A capture costs a second or two on a loaded device, so the budget buys a handful of samples,
@@ -520,7 +524,7 @@ public sealed class TestDriver(
 				continue;
 			}
 			elapsed = stopwatch.Elapsed;
-			maskRegions = previousImage is null ? MaskRegionsFor(screenshot) : maskRegions;
+			maskRegions = previousImage is null ? MaskRegionsFor(screenshot, false) : maskRegions;
 
 			var done = baseline is not null
 				? baseline.Matches(screenshot, maskRegions)

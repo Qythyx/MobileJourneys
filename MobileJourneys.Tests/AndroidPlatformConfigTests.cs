@@ -107,6 +107,30 @@ public sealed class AndroidPlatformConfigTests
 		_ = AndroidPlatformConfig.ParseAttachedDevices(output).Should().BeEmpty();
 
 	[Test]
+	public void ParseEnabledLauncherEntriesReadsEachEntry() =>
+		_ = AndroidPlatformConfig
+			.ParseEnabledLauncherEntries(
+				"1 activities found:\n  Activity #0:\n    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n    com.example/.LauncherDog\n",
+				"com.example"
+			)
+			.Should()
+			.Equal("com.example.LauncherDog");
+
+	[Test]
+	public void ParseEnabledLauncherEntriesKeepsAClassNameOutsideThePackage() =>
+		_ = AndroidPlatformConfig
+			.ParseEnabledLauncherEntries("    com.example/org.other.Main\n", "com.example")
+			.Should()
+			.Equal("org.other.Main");
+
+	[Test]
+	public void ParseEnabledLauncherEntriesFindsNoneWhenNothingAnswers() =>
+		_ = AndroidPlatformConfig
+			.ParseEnabledLauncherEntries("No activities found\n", "com.example")
+			.Should()
+			.BeEmpty();
+
+	[Test]
 	public void HasStoppedSinceCannotTellWhenTheListenerWasNotIdentified() =>
 		_ = AndroidPlatformConfig.HasStoppedSince(null, [5151]).Should().BeFalse();
 

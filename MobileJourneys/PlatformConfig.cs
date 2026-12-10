@@ -6,6 +6,7 @@ using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys;
 
@@ -362,6 +363,11 @@ public abstract record PlatformConfig(
 	/// comparing only the banner masks everything below this line.
 	/// </summary>
 	public abstract int NotificationBannerBottom { get; init; }
+
+	/// <summary>Lists the parts of a notification banner left out when a capture showing it is compared.</summary>
+	/// <param name="screenScale">Screenshot pixels per viewport unit.</param>
+	/// <returns>The regions, in screenshot pixels.</returns>
+	internal virtual Rectangle[] GetNotificationBannerMasks(double screenScale) => [];
 
 	// --- System state setup ---
 

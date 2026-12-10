@@ -22,7 +22,10 @@ namespace MobileJourneys;
 /// <param name="AppLocale">The locale the framework launches the app in on this fixture, such as ja-JP.</param>
 /// <param name="AppIdentifier">Package name (e.g., "jp.beercats.beerbox").</param>
 /// <param name="AppBinaryPath">Absolute path to the signed .apk.</param>
-/// <param name="MainActivity">Optional. Defaults to <c>$"{AppIdentifier}.MainActivity"</c>.</param>
+/// <param name="MainActivity">
+/// The activity the Appium session opens on. Optional. Defaults to <c>$"{AppIdentifier}.MainActivity"</c>. A journey
+/// starts the app through its launcher entry instead, as a tap on its home-screen icon does.
+/// </param>
 /// <param name="NotificationBannerTop">Where a notification banner's top edge sits on this device, in screenshot pixels.</param>
 /// <param name="NotificationBannerBottom">Where a notification banner's bottom edge sits on this device, in screenshot pixels.</param>
 /// <param name="ColorTolerance">Permitted per-pixel color delta (sum of R, G, B deltas) when comparing against baselines.</param>
@@ -51,7 +54,7 @@ public sealed partial record AndroidPlatformConfig(
 	/// <inheritdoc/>
 	internal override string DeviceKey => $"Android AVD {AvdName}";
 
-	/// <summary>The activity to launch on app start, falling back to <c>$"{AppIdentifier}.MainActivity"</c>.</summary>
+	/// <summary>The activity the Appium session opens on, falling back to <c>$"{AppIdentifier}.MainActivity"</c>.</summary>
 	public string ResolvedMainActivity => MainActivity ?? $"{AppIdentifier}.MainActivity";
 
 	private static string AndroidHome =>
@@ -68,6 +71,20 @@ public sealed partial record AndroidPlatformConfig(
 	/// already run out of it. A given Android version may offer either.
 	/// </summary>
 	private static readonly string[] NotRespondingButtons = ["android:id/aerr_close", "android:id/aerr_wait"];
+
+	/// <summary>The launch intent a home-screen icon sends, as <c>am</c> and <c>cmd package</c> take it.</summary>
+	private static readonly string[] LauncherIntent =
+	[
+		"-a",
+		"android.intent.action.MAIN",
+		"-c",
+		"android.intent.category.LAUNCHER",
+	];
+
+	/// <summary>
+	/// <c>FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_RESET_TASK_IF_NEEDED</c>, the flags a launcher starts an app with.
+	/// </summary>
+	private const string LauncherFlags = "0x10200000";
 
 	private const string MissingAndroidHomeMessage =
 		"ANDROID_HOME environment variable is not set. Install the Android SDK "
@@ -105,6 +122,44 @@ public sealed partial record AndroidPlatformConfig(
 		items[itemIndex].Click();
 	}
 
+	/// <summary>
+	/// Reads the enabled launcher entries out of <c>cmd package query-activities --brief</c> output, which lists only
+	/// enabled ones: each line naming a component of the app, as its class name.
+	/// </summary>
+	/// <param name="output">Standard output of <c>cmd package query-activities --brief</c>.</param>
+	/// <param name="appIdentifier">The app's package name.</param>
+	/// <returns>Each entry's class name, with a class name the output shortens to <c>.Name</c> given in full.</returns>
+	internal static IReadOnlyList<string> ParseEnabledLauncherEntries(string output, string appIdentifier) =>
+		[
+			.. output
+				.Split('\n')
+				.Select(line => line.Trim())
+				.Where(line => line.StartsWith($"{appIdentifier}/", StringComparison.Ordinal))
+				.Select(line => line[(appIdentifier.Length + 1)..])
+				.Select(className => className.StartsWith('.') ? appIdentifier + className : className),
+		];
+
+	/// <summary>Lists the app's enabled launcher entries, as class names, in the order the system lists them.</summary>
+	/// <param name="app">The Appium session on the device.</param>
+	/// <returns>Each enabled entry's class name, such as <c>com.example.LauncherDog</c>.</returns>
+	public IReadOnlyList<string> ListEnabledLauncherEntries(AppiumDriver app) =>
+		ParseEnabledLauncherEntries(
+			Shell(app, "cmd", ["package", "query-activities", "--brief", .. LauncherIntent, AppIdentifier]),
+			AppIdentifier
+		);
+
+	/// <summary>Runs a command in the device's shell through Appium.</summary>
+	/// <param name="app">The Appium session on the device.</param>
+	/// <param name="command">The command.</param>
+	/// <param name="args">The command's arguments.</param>
+	/// <returns>The command's output, empty when it printed nothing.</returns>
+	private static string Shell(AppiumDriver app, string command, IEnumerable<string> args) =>
+		app.ExecuteScript(
+			"mobile: shell",
+			new Dictionary<string, object> { ["command"] = command, ["args"] = args.ToList() }
+		) as string
+		?? string.Empty;
+
 	internal override void ConfigureAppiumOptions(AppiumOptions options)
 	{
 		options.AddAdditionalAppiumOption("appPackage", AppIdentifier);
@@ -127,26 +182,40 @@ public sealed partial record AndroidPlatformConfig(
 	{
 		// Per-app locales persist on the device, so without this the app would start in whatever locale an earlier
 		// run left set.
-		_ = driver.ExecuteScript(
-			"mobile: shell",
-			new Dictionary<string, object>
-			{
-				["command"] = "cmd",
-				["args"] = new List<string> { "locale", "set-app-locales", AppIdentifier, "--locales", AppLocale.Name },
-			}
-		);
+		_ = Shell(driver, "cmd", ["locale", "set-app-locales", AppIdentifier, "--locales", AppLocale.Name]);
+
+		// Several are enabled when an app switching its launcher entry stopped between enabling one and disabling the
+		// other; a tap on either icon starts the app then, so the first will do.
+		var entry = ListEnabledLauncherEntries(driver) switch
+		{
+			[var first, ..] => first,
+			[] => throw new InvalidOperationException(
+				$"{AppIdentifier} has no launcher entry enabled, so a tap on its home-screen icon could not start it."
+			),
+		};
+
+		// Started as a tap on the home-screen icon starts it, so a journey goes through whatever the app puts behind its
+		// launcher entry. The entry is named because Android refuses a start that gives only the package and the launcher
+		// intent.
+		List<string> amArgs =
+		[
+			"start-activity",
+			// Stops the app first, so every journey starts it afresh.
+			"-S",
+			"-n",
+			$"{AppIdentifier}/{entry}",
+			.. LauncherIntent,
+			"-f",
+			LauncherFlags,
+		];
 
 		// Android has no way to hand an app environment variables, so it travels as an intent extra.
-		List<string> amArgs = ["start-activity", "-S", "-n", $"{AppIdentifier}/{ResolvedMainActivity}"];
 		if (backendUrlVariable is not null)
 		{
 			amArgs.AddRange(["--es", backendUrlVariable, $"'{environment.BackendUrl}'"]);
 		}
 
-		_ = driver.ExecuteScript(
-			"mobile: shell",
-			new Dictionary<string, object> { ["command"] = "am", ["args"] = amArgs }
-		);
+		_ = Shell(driver, "am", amArgs);
 	}
 
 	internal override void TerminateApp(AppiumDriver driver) =>

@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using NUnit.Framework;
+using System.Drawing;
 
 namespace MobileJourneys.Tests;
 
@@ -112,6 +113,31 @@ public sealed class IosPlatformConfigTests
 	[Test]
 	public void WorkerSimulatorNameDerivesFromTheBaseDevice() =>
 		_ = IosPlatformConfig.WorkerSimulatorName("iPhone 17 Pro", 2).Should().Be("iPhone 17 Pro · worker 2");
+
+	// The banner's rows and scale are an iPhone 18 Pro's, whose captures show the icon at x 66-180 and the text from x 218.
+	[TestCase(3.0, 57, 132)]
+	// A fractional scale rounds both edges outward: 19pt and 63pt land on 47.5 and 157.5.
+	[TestCase(2.5, 47, 111)]
+	public void GetNotificationBannerMasksCoversTheAppIconColumnOverTheBannersRows(
+		double screenScale,
+		int left,
+		int width
+	) =>
+		_ = (
+			TestFixtures.Ios with
+			{
+				NotificationBannerTop = 176,
+				NotificationBannerBottom = 412,
+				MasksNotificationBannerAppIcon = true,
+			}
+		)
+			.GetNotificationBannerMasks(screenScale)
+			.Should()
+			.Equal(new Rectangle(left, 176, width, 236));
+
+	[Test]
+	public void GetNotificationBannerMasksLeavesTheAppIconInUnlessAsked() =>
+		_ = TestFixtures.Ios.GetNotificationBannerMasks(3).Should().BeEmpty();
 
 	private sealed class TempContainer : IDisposable
 	{

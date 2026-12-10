@@ -129,15 +129,24 @@ public static class MyAppPlatforms
   on Android, `AvdName` names the AVD.
 - `AppBinaryPath` points at the app, built before a run. A MAUI APK must embed its assemblies
   (`-p:EmbedAssembliesIntoApk=true`).
-- `MainActivity` is the activity to launch; `null` means `<AppIdentifier>.MainActivity`, so give a
-  MAUI app's `[Activity]` that `Name`.
+- `MainActivity` is the activity the Appium session opens on; `null` means
+  `<AppIdentifier>.MainActivity`, so give a MAUI app's `[Activity]` that `Name`. Each journey starts
+  the app through its enabled launcher entry instead, as a tap on its home-screen icon does, and
+  needs at least one enabled; with several, it starts the first the system lists.
 - `AppLocale` must name a region (`en-US`, not `en`). Android fixtures need Android 13 or later.
 - A step passes when no more than `MaxDiffPixelPercentage` percent of its pixels differ from the
   baseline by more than `ColorTolerance`, the sum of the red, green and blue differences. Android
   renders less consistently, so it usually needs a larger tolerance.
 - `NotificationBannerTop` and `NotificationBannerBottom` are the rows `WaitForNotification` watches
   for a banner; the action that triggers the notification calls `driver.CaptureEmptyBannerRegion()`
-  first, after backgrounding the app.
+  first, after backgrounding the app. A step that compares only the banner masks everything below it
+  with the mask ID `TestDriver.AutomationIdBelowNotification`.
+- `MasksNotificationBannerAppIcon` on an iOS fixture leaves the app icon out of every comparison of
+  a banner capture, while its text and layout are still compared:
+  `new IosPlatformConfig(...) { MasksNotificationBannerAppIcon = true }`. Set it for an app that
+  switches its icon, since iOS can go on drawing the previous icon in banners for some time after a
+  switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
+  the small icon the app picks.
 - `Instances` runs a fixture on several devices at once:
   `new IosPlatformConfig(...) { Instances = 3 }`.
 - `WaitBudget` is how long each wait for the app may take.
@@ -210,6 +219,11 @@ internal static class Program
         );
 }
 ```
+
+Each fixture runs its journeys on its devices, one Appium session per device at a time. To put a
+device into a state the app keeps across launches before any journey runs on it, set
+`PrepareDevice = driver => …` beside `Backend`: it runs once for each session, after the backend is
+attached and before the session's first journey, and again on a session that replaces one that died.
 
 The exit code is 0 when all journeys passed, 1 when any failed and 2 for a bad command line.
 
@@ -306,7 +320,9 @@ Press `?` in the page for its keyboard shortcuts.
 
 Subclass `JourneyAction` and override `Execute(TestDriver)`, or `Expectation` and override
 `Verify(TestDriver)`. The `TestDriver` finds elements, taps, types, handles alerts and takes
-screenshots. Overriding `Name` gives a wrapper the baseline filename of the action it wraps:
+screenshots. On Android, `AndroidPlatformConfig.ListEnabledLauncherEntries` lists the app's enabled
+launcher entries, for an expectation that checks which icon the launcher shows. Overriding `Name`
+gives a wrapper the baseline filename of the action it wraps:
 
 ```csharp
 public sealed record TapLocalizedAlert(string English, string Japanese) : JourneyAction(English)

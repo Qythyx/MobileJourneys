@@ -7,6 +7,7 @@ using OpenQA.Selenium.Appium.iOS;
 using OpenQA.Selenium.Support.UI;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys;
 
@@ -41,6 +42,32 @@ public sealed record IosPlatformConfig(
 
 	/// <inheritdoc/>
 	public override string AutomationName => "XCUITest";
+
+	/// <summary>
+	/// Whether a comparison of a capture showing a notification banner leaves out the app icon in the banner.
+	/// Set it for an app that switches its icon: after a switch, iOS can go on drawing the previous icon in
+	/// banners for an unknown time. Assumes a left-to-right layout, where the icon is at the banner's left.
+	/// </summary>
+	public bool MasksNotificationBannerAppIcon { get; init; }
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// With <see cref="MasksNotificationBannerAppIcon"/> set, leaves out the column holding the app icon, from
+	/// a little left of the icon to a little right of it, over the banner's full height.
+	/// </remarks>
+	internal override Rectangle[] GetNotificationBannerMasks(double screenScale)
+	{
+		// iOS draws the icon 38pt square, 22pt from the screen's left edge, with the banner's text starting
+		// about 12pt to its right. The margin absorbs the icon's antialiased edge.
+		const double IconLeft = 22;
+		const double IconWidth = 38;
+		const double Margin = 3;
+		var left = (int)Math.Floor((IconLeft - Margin) * screenScale);
+		var right = (int)Math.Ceiling((IconLeft + IconWidth + Margin) * screenScale);
+		return MasksNotificationBannerAppIcon
+			? [new(left, NotificationBannerTop, right - left, NotificationBannerBottom - NotificationBannerTop)]
+			: [];
+	}
 
 	internal override void ConfigureAppiumOptions(AppiumOptions options)
 	{
