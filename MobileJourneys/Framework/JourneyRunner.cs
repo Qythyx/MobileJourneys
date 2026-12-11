@@ -168,7 +168,7 @@ internal static class JourneyRunner
 			return messages[0] + notRun;
 		}
 
-		var details = string.Join("\n", messages.Select(message => $"  • {message}"));
+		var details = string.Join("\n", messages.Select(static message => $"  • {message}"));
 		return $"{messages.Count} of {stepsRun} steps failed:\n{details}{notRun}";
 	}
 
@@ -208,7 +208,7 @@ internal static class JourneyRunner
 		}
 		else
 		{
-			var sanitized = new string([.. ex.Message.Where(c => !Path.GetInvalidFileNameChars().Contains(c))]);
+			var sanitized = new string([.. ex.Message.Where(static c => !Path.GetInvalidFileNameChars().Contains(c))]);
 			sanitized = sanitized.Length > 80 ? sanitized[..80] : sanitized;
 			_ = manager.WriteFailScreenshot(key, sanitized, screenshot, details);
 		}

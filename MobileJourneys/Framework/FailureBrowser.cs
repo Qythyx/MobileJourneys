@@ -78,7 +78,7 @@ internal static class FailureBrowser
 		rows.Add(
 			artifacts.Count == 0
 				? new Markup("[grey]No failure artifacts on disk.[/]")
-				: new Rows([.. artifacts.Select(path => new Markup($"[blue]{Markup.Escape(path)}[/]"))])
+				: new Rows([.. artifacts.Select(static path => new Markup($"[blue]{Markup.Escape(path)}[/]"))])
 		);
 
 		AnsiConsole.Write(

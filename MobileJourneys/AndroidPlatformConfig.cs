@@ -314,7 +314,7 @@ public sealed partial record AndroidPlatformConfig(
 			return $"\"{value}\"";
 		}
 		var parts = value.Split('\'');
-		return "concat(" + string.Join(", \"'\", ", parts.Select(p => $"'{p}'")) + ")";
+		return "concat(" + string.Join(", \"'\", ", parts.Select(static p => $"'{p}'")) + ")";
 	}
 
 	internal override string? ReadCrashLog(string deviceId)
@@ -932,7 +932,7 @@ public sealed partial record AndroidPlatformConfig(
 			[
 				.. lsof
 					.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-					.Select(pid => int.Parse(pid, NumberStyles.None, CultureInfo.InvariantCulture)),
+					.Select(static pid => int.Parse(pid, NumberStyles.None, CultureInfo.InvariantCulture)),
 			]
 			: null;
 	}
@@ -1148,10 +1148,10 @@ public sealed partial record AndroidPlatformConfig(
 	internal static IEnumerable<string> ParseAttachedDevices(string adbDevicesOutput) =>
 		adbDevicesOutput
 			.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-			.Select(line => line.Split('\t', StringSplitOptions.RemoveEmptyEntries))
+			.Select(static line => line.Split('\t', StringSplitOptions.RemoveEmptyEntries))
 			// A device still coming up reports "offline", which is exactly what this waits out.
-			.Where(parts => parts is [_, "device" or "offline"])
-			.Select(parts => parts[0].Trim());
+			.Where(static parts => parts is [_, "device" or "offline"])
+			.Select(static parts => parts[0].Trim());
 
 	private static void RunAdbOrThrow(string deviceId, params string[] arguments)
 	{

@@ -28,7 +28,11 @@ public sealed class Branch(string name, JourneyStep[] steps, Branch[] children)
 	/// <param name="ownerName">Name of the owning node, used in the error message.</param>
 	internal static Branch[] EnsureDistinctNames(Branch[] children, string ownerName)
 	{
-		var duplicates = children.GroupBy(c => c.Name).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
+		var duplicates = children
+			.GroupBy(static c => c.Name)
+			.Where(static g => g.Count() > 1)
+			.Select(static g => g.Key)
+			.ToList();
 		return duplicates.Count == 0
 			? children
 			: throw new ArgumentException(

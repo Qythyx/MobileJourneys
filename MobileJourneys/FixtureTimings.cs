@@ -96,7 +96,7 @@ public sealed class FixtureTimings(TimeSpan waitBudget)
 				Median(lookups),
 				lookups.Count == 0 ? TimeSpan.Zero : lookups.Max(),
 				waits.Count,
-				waits.Count == 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)waits.Average(wait => wait.Ticks)),
+				waits.Count == 0 ? TimeSpan.Zero : TimeSpan.FromTicks((long)waits.Average(static wait => wait.Ticks)),
 				longestWait,
 				longestWaitKind,
 				waitsTimedOut,

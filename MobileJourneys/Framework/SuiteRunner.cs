@@ -553,7 +553,8 @@ public static class SuiteRunner
 	private static string Verdict(string summary, string?[] lost) =>
 		lost.Length == 1
 			? lost[0] ?? string.Empty
-			: $"{summary}:\n" + string.Join('\n', lost.Select((reason, index) => $"worker {index + 1}: {reason}"));
+			: $"{summary}:\n"
+				+ string.Join('\n', lost.Select(static (reason, index) => $"worker {index + 1}: {reason}"));
 
 	/// <summary>
 	/// Opens a session on a worker's device with a backend of its own attached.

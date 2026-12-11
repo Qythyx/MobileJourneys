@@ -99,7 +99,7 @@ internal static class InteractiveMenu
 	/// prompt requires a selection to accept, so empty can only mean backing out.</returns>
 	private static IReadOnlyList<string> PromptForJourneys(FrameworkConfig config)
 	{
-		var names = config.Journeys.Select(journey => journey.Name).ToList();
+		var names = config.Journeys.Select(static journey => journey.Name).ToList();
 		var chosen = AnsiConsole.Prompt(
 			new MultiSelectionPrompt<string>()
 				.Title("Journeys [grey](space to toggle, enter to accept, esc to go back)[/]:")
@@ -109,7 +109,7 @@ internal static class InteractiveMenu
 				.AddCancelResult()
 		);
 		// The group header comes back alongside its children when it is the thing that was toggled.
-		return [.. chosen.Where(name => name != AllJourneysGroup)];
+		return [.. chosen.Where(static name => name != AllJourneysGroup)];
 	}
 
 	private static IReadOnlyList<string> PromptForFilters()

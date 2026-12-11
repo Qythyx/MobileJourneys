@@ -28,7 +28,9 @@ public static class DependencyChecker
 			"Install Appium 2.x: `npm install -g appium@2` (and ensure node/npm are on PATH)."
 		);
 
-		foreach (var platformConfig in config.PlatformConfigs.GroupBy(p => p.Platform).Select(g => g.First()))
+		foreach (
+			var platformConfig in config.PlatformConfigs.GroupBy(static p => p.Platform).Select(static g => g.First())
+		)
 		{
 			platformConfig.VerifyDependencies();
 		}

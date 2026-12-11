@@ -213,7 +213,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 		foreach (
 			var dir in Directory
 				.GetDirectories(platformDir, "*", SearchOption.AllDirectories)
-				.OrderByDescending(d => d.Length)
+				.OrderByDescending(static d => d.Length)
 		)
 		{
 			if (Directory.GetFileSystemEntries(dir).Length == 0)

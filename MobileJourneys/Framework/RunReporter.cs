@@ -111,7 +111,7 @@ internal abstract class RunReporter(RunLog log)
 		{
 			lock (Gate)
 			{
-				return [.. results.Where(r => !r.Passed)];
+				return [.. results.Where(static r => !r.Passed)];
 			}
 		}
 	}
@@ -405,7 +405,7 @@ internal abstract class RunReporter(RunLog log)
 	protected virtual void ReportFailureDetails(IReadOnlyList<JourneyResult> failed)
 	{
 		AnsiConsole.WriteLine();
-		foreach (var result in failed.OrderBy(r => r.TestCase.Uid, StringComparer.Ordinal))
+		foreach (var result in failed.OrderBy(static r => r.TestCase.Uid, StringComparer.Ordinal))
 		{
 			AnsiConsole.MarkupLine($"[red]FAIL[/] {Markup.Escape(result.TestCase.Uid)}");
 			AnsiConsole.WriteLine(Indent(result.Explanation));
@@ -500,5 +500,5 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="text">The text to indent.</param>
 	/// <returns>The indented text.</returns>
 	protected static string Indent(string text) =>
-		string.Join('\n', text.Split('\n').Select(line => "    " + line.TrimEnd()));
+		string.Join('\n', text.Split('\n').Select(static line => "    " + line.TrimEnd()));
 }

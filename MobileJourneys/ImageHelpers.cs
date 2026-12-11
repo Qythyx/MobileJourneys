@@ -71,7 +71,7 @@ internal static class ImageHelpers
 			return;
 		}
 
-		var value = JsonSerializer.Serialize(regions.Select(r => new MaskRegion(r.X, r.Y, r.Width, r.Height)));
+		var value = JsonSerializer.Serialize(regions.Select(static r => new MaskRegion(r.X, r.Y, r.Width, r.Height)));
 		image
 			.Metadata.GetPngMetadata()
 			.TextData.Add(new PngTextData(MaskMetadataKeyword, value, string.Empty, string.Empty));
@@ -85,14 +85,14 @@ internal static class ImageHelpers
 	internal static Rectangle[] GetMaskMetadata(ImageMetadata metadata)
 	{
 		// PngTextData is a struct, so a missing keyword yields default(PngTextData) with a null Value.
-		var entry = metadata.GetPngMetadata().TextData.FirstOrDefault(t => t.Keyword == MaskMetadataKeyword);
+		var entry = metadata.GetPngMetadata().TextData.FirstOrDefault(static t => t.Keyword == MaskMetadataKeyword);
 		if (string.IsNullOrEmpty(entry.Value))
 		{
 			return [];
 		}
 
 		var regions = JsonSerializer.Deserialize<MaskRegion[]>(entry.Value) ?? [];
-		return [.. regions.Select(r => new Rectangle(r.X, r.Y, r.Width, r.Height))];
+		return [.. regions.Select(static r => new Rectangle(r.X, r.Y, r.Width, r.Height))];
 	}
 
 	/// <summary>
@@ -117,7 +117,7 @@ internal static class ImageHelpers
 	/// <summary>Reads failure text previously stored by <see cref="SetFailureDetails"/>; empty when absent.</summary>
 	/// <param name="image">The FAIL screenshot to read from.</param>
 	internal static string GetFailureDetails(Image image) =>
-		image.Metadata.GetPngMetadata().TextData.FirstOrDefault(t => t.Keyword == FailureDetailsKeyword).Value
+		image.Metadata.GetPngMetadata().TextData.FirstOrDefault(static t => t.Keyword == FailureDetailsKeyword).Value
 		?? string.Empty;
 
 	/// <summary>

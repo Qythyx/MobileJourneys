@@ -81,7 +81,7 @@ public sealed class TestDriver(
 
 	private Rectangle[] SystemMasks =>
 		field ??= [
-			.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(rect =>
+			.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(static rect =>
 				rect.Width > 0 && rect.Height > 0
 			),
 		];

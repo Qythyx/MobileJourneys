@@ -39,7 +39,7 @@ public abstract record JourneyOp(string? Target = null)
 			var lastUnderscore = Target.LastIndexOf('_');
 			var shortId = lastUnderscore >= 0 ? Target[(lastUnderscore + 1)..] : Target;
 			var label = $"{Name} {shortId}";
-			return string.Concat(label.Select(c => InvalidChars.Contains(c) ? '_' : c));
+			return string.Concat(label.Select(static c => InvalidChars.Contains(c) ? '_' : c));
 		}
 	}
 }

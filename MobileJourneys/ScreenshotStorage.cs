@@ -165,7 +165,7 @@ public abstract class ScreenshotStorage
 
 	/// <summary>Lists every stored file under the platform as (container, filename) pairs — see <see cref="ListFiles"/>.</summary>
 	internal IReadOnlyList<(string Container, string FileName)> ListStoredFiles(PlatformConfig config) =>
-		[.. ListFiles(config).Select(f => (f.Container, f.FileName))];
+		[.. ListFiles(config).Select(static f => (f.Container, f.FileName))];
 
 	/// <summary>Deletes one stored file identified by container path and filename. No-op when missing.</summary>
 	internal void DeleteStoredFile(PlatformConfig config, string container, string fileName) =>

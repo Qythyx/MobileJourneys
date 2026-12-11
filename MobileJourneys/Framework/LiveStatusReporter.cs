@@ -9,7 +9,7 @@ namespace MobileJourneys.Framework;
 internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLog log) : RunReporter(log)
 {
 	private readonly FixtureStatusTable table = new(
-		selected.GroupBy(testCase => testCase.Config).Select(group => (group.Key, group.Count()))
+		selected.GroupBy(static testCase => testCase.Config).Select(static group => (group.Key, group.Count()))
 	);
 
 	/// <inheritdoc/>

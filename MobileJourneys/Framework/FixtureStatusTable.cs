@@ -28,8 +28,8 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 	private readonly Lock gate = new();
 
 	private readonly Dictionary<PlatformConfig, FixtureProgress> rows = fixtures.ToDictionary(
-		fixture => fixture.Config,
-		fixture => new FixtureProgress(fixture.Config.DeviceName, fixture.Total, fixture.Config.Instances)
+		static fixture => fixture.Config,
+		static fixture => new FixtureProgress(fixture.Config.DeviceName, fixture.Total, fixture.Config.Instances)
 	);
 
 	private bool stopping;
@@ -54,7 +54,9 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		/// before it appeared.
 		/// </summary>
 		public Dictionary<int, string> Current { get; } =
-			Enumerable.Range(1, workers).ToDictionary(worker => worker, _ => AsPhase("starting the device…"));
+			Enumerable
+				.Range(1, workers)
+				.ToDictionary(static worker => worker, static _ => AsPhase("starting the device…"));
 
 		/// <summary>
 		/// Markup that stands in for every worker's line once the fixture as a whole has an outcome.
@@ -70,7 +72,9 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 					? Current.Values.Single()
 					: string.Join(
 						'\n',
-						Current.OrderBy(line => line.Key).Select(line => $"[dim]{line.Key}:[/] {line.Value}")
+						Current
+							.OrderBy(static line => line.Key)
+							.Select(static line => $"[dim]{line.Key}:[/] {line.Value}")
 					)
 			);
 	}
@@ -274,7 +278,7 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 				_ = table.Caption("[yellow]Stopping… press Ctrl+C again to quit now.[/]");
 			}
 
-			foreach (var row in rows.Values.OrderBy(r => r.Name, StringComparer.Ordinal))
+			foreach (var row in rows.Values.OrderBy(static r => r.Name, StringComparer.Ordinal))
 			{
 				var left = row.Abandoned ? 0 : row.Total - row.Done;
 				_ = table.AddRow(
@@ -319,8 +323,8 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		// A border between each pair of columns plus the two outer edges, and a space either side of
 		// all six columns.
 		const int Furniture = 7 + (2 * 6);
-		var widest = Math.Max("Fixture".Length, rows.Values.Max(row => row.Name.Length));
-		var counts = CountHeaders.Sum(header => header.Length);
+		var widest = Math.Max("Fixture".Length, rows.Values.Max(static row => row.Name.Length));
+		var counts = CountHeaders.Sum(static header => header.Length);
 		return Math.Max(MinCurrentWidth, AnsiConsole.Profile.Width - Furniture - widest - counts);
 	}
 }

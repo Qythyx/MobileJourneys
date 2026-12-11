@@ -10,10 +10,10 @@ internal static class FailureSummary
 	private static readonly ConcurrentDictionary<string, ConcurrentBag<string>> Failures = new(StringComparer.Ordinal);
 
 	internal static void RecordFailure(TestCase testCase) =>
-		Failures.GetOrAdd(testCase.Config.ToString(), _ => []).Add(testCase.Journey.Name);
+		Failures.GetOrAdd(testCase.Config.ToString(), static _ => []).Add(testCase.Journey.Name);
 
 	internal static IReadOnlyDictionary<string, IReadOnlyCollection<string>> SnapshotForTest() =>
-		Failures.ToDictionary(kv => kv.Key, kv => (IReadOnlyCollection<string>)[.. kv.Value]);
+		Failures.ToDictionary(static kv => kv.Key, static kv => (IReadOnlyCollection<string>)[.. kv.Value]);
 
 	internal static void ResetForTest() => Failures.Clear();
 

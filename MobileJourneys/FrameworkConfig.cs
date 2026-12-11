@@ -23,8 +23,8 @@ public sealed record FrameworkConfig(
 	/// </summary>
 	public IReadOnlyList<JourneyDefinition> Journeys { get; } =
 	[
-		.. EnsureDistinct(Journeys, journey => journey.Name, "Journey names must be unique", nameof(Journeys))
-			.OrderByDescending(journey => journey.ExpectedStepLocations().Count()),
+		.. EnsureDistinct(Journeys, static journey => journey.Name, "Journey names must be unique", nameof(Journeys))
+			.OrderByDescending(static journey => journey.ExpectedStepLocations().Count()),
 	];
 
 	/// <summary>
@@ -35,11 +35,11 @@ public sealed record FrameworkConfig(
 		EnsureDistinct(
 			EnsureDistinct(
 				PlatformConfigs,
-				platform => platform.DeviceName,
+				static platform => platform.DeviceName,
 				"Fixture device names must be unique",
 				nameof(PlatformConfigs)
 			),
-			platform => platform.DeviceKey,
+			static platform => platform.DeviceKey,
 			"Fixtures run at the same time, so each needs devices of its own",
 			nameof(PlatformConfigs)
 		);
@@ -104,7 +104,7 @@ public sealed record FrameworkConfig(
 	{
 		List<string> duplicates =
 		[
-			.. items.GroupBy(keyOf).Where(group => group.Count() > 1).Select(group => group.Key),
+			.. items.GroupBy(keyOf).Where(static group => group.Count() > 1).Select(static group => group.Key),
 		];
 		return duplicates.Count == 0
 			? items

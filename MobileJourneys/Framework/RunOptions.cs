@@ -64,7 +64,7 @@ public sealed record RunOptions(
 		// An editor that substitutes an unset filter into an argument array leaves a blank element
 		// behind rather than dropping it, and a blank is never a real argument or a useful filter
 		// (every Uid contains the empty string).
-		args = [.. args.Where(a => !string.IsNullOrWhiteSpace(a))];
+		args = [.. args.Where(static a => !string.IsNullOrWhiteSpace(a))];
 
 		for (var i = 0; i < args.Length; i++)
 		{

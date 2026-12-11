@@ -302,10 +302,10 @@ public sealed record IosPlatformConfig(
 
 			var byName = runtime
 				.Value.EnumerateArray()
-				.Where(device => device.GetProperty("isAvailable").GetBoolean())
+				.Where(static device => device.GetProperty("isAvailable").GetBoolean())
 				.ToDictionary(
-					device => device.GetProperty("name").GetString() ?? string.Empty,
-					device => new Simulator(
+					static device => device.GetProperty("name").GetString() ?? string.Empty,
+					static device => new Simulator(
 						device.GetProperty("udid").GetString() ?? string.Empty,
 						device.GetProperty("deviceTypeIdentifier").GetString() ?? string.Empty
 					)
