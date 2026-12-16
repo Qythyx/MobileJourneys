@@ -17,7 +17,7 @@ namespace MobileJourneys;
 /// alerts, deep links, screenshot stability polling, and crash detection.
 /// </summary>
 /// <param name="app">The underlying Appium driver.</param>
-/// <param name="config">Platform fixture (drives platform-specific branches).</param>
+/// <param name="config">The device config (drives platform-specific branches).</param>
 /// <param name="screenshotManager">Instance used for baseline capture and comparison.</param>
 /// <param name="backendUrlVariable">
 /// The name the app reads the backend's address under, or <c>null</c> when the suite has no backend
@@ -33,15 +33,15 @@ namespace MobileJourneys;
 /// </param>
 public sealed class TestDriver(
 	AppiumDriver app,
-	PlatformConfig config,
+	DeviceConfig config,
 	ScreenshotManager screenshotManager,
 	string? backendUrlVariable,
-	FixtureTimings timings,
+	DeviceConfigTimings timings,
 	CancellationToken cancellationToken
 )
 {
 	/// <summary>
-	/// A mask ID that leaves out everything below <see cref="PlatformConfig.NotificationBannerBottom"/>,
+	/// A mask ID that leaves out everything below <see cref="DeviceConfig.NotificationBannerBottom"/>,
 	/// so a step compares only the notification banner. It names no element; the app need not carry it.
 	/// </summary>
 	public const string AutomationIdBelowNotification = "ScreenBelowNotification";
@@ -55,8 +55,8 @@ public sealed class TestDriver(
 	/// </summary>
 	public TimeSpan WaitBudget => timings.WaitBudget;
 
-	/// <summary>The platform fixture this driver is bound to.</summary>
-	public PlatformConfig Config { get; } = config;
+	/// <summary>The device config this driver is bound to.</summary>
+	public DeviceConfig Config { get; } = config;
 
 	/// <summary>
 	/// The environment the app is running in for the current journey: the one last passed to
@@ -74,7 +74,7 @@ public sealed class TestDriver(
 
 	/// <summary>
 	/// The process id of the adb server the session was opened through, as
-	/// <see cref="PlatformConfig.FindAdbServerPid"/> identified it once the session had opened;
+	/// <see cref="DeviceConfig.FindAdbServerPid"/> identified it once the session had opened;
 	/// <c>null</c> when it was not identified, and on a platform without adb.
 	/// </summary>
 	internal int? AdbServerPid { get; init; }
@@ -110,6 +110,21 @@ public sealed class TestDriver(
 
 	private Image<Rgb24>? _emptyBannerRegion;
 
+	/// <summary>
+	/// The screen the app is on: read from the device when first needed on a phone that folds, and kept up to
+	/// date by <see cref="SwitchScreen"/>; <see cref="FoldableScreen.Inner"/> on a phone that doesn't fold.
+	/// </summary>
+	private FoldableScreen Screen => throw new NotImplementedException();
+
+	/// <summary>
+	/// Moves the app to a screen of a phone that folds unless it is already there, then waits until the app has
+	/// settled. Measures again what this session measured on the screen it left: the status bar, the home
+	/// indicator, the screen scale and an empty notification banner region.
+	/// </summary>
+	/// <param name="screen">The screen to move the app to.</param>
+	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
+	public void SwitchScreen(FoldableScreen screen) => throw new NotImplementedException();
+
 	/// <summary>Returns the device UDID/transport-ID this driver is connected to.</summary>
 	public string GetDeviceId()
 	{
@@ -122,9 +137,10 @@ public sealed class TestDriver(
 
 	/// <summary>
 	/// Terminates the app, records <paramref name="environment"/> as the journey's (see <see cref="AdoptEnvironment"/>),
-	/// and launches the app with it in the fixture's <see cref="PlatformConfig.AppLocale"/>.
+	/// and launches the app with it in the device config's <see cref="DeviceConfig.AppLocale"/>.
 	/// </summary>
 	/// <param name="environment">The environment to launch the app with.</param>
+	/// <remarks>On a phone that folds, the app comes back on the screen it was on.</remarks>
 	public void RelaunchApp(IJourneyEnvironment environment)
 	{
 		Config.TerminateApp(App);
@@ -133,7 +149,7 @@ public sealed class TestDriver(
 		WaitUntilAppIsSettled();
 
 		// A permission prompt the app raises on first launch covers the screen, so the first journey on
-		// a freshly installed fixture fails on every step behind it. Answered once per fixture, because
+		// a freshly installed app fails on every step behind it. Answered once per driver, because
 		// the answer sticks for the install and this wait costs its full timeout when nothing appears.
 		// Whatever the app had queued behind the prompt comes up as it goes, so the settling is redone.
 		if (!_firstLaunchPromptAnswered)
@@ -145,6 +161,17 @@ public sealed class TestDriver(
 			}
 		}
 	}
+
+	/// <summary>
+	/// Terminates the app and launches it on a screen of a phone that folds, as <see cref="RelaunchApp"/> does:
+	/// folds or unfolds the phone before the launch, so the app starts on that screen, and once the app is up
+	/// puts it on the split screen when that is the one asked for.
+	/// </summary>
+	/// <param name="environment">The environment to launch the app with.</param>
+	/// <param name="screen">The screen to launch the app on.</param>
+	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
+	internal void RelaunchAppOnScreen(IJourneyEnvironment environment, FoldableScreen screen) =>
+		throw new NotImplementedException();
 
 	private bool _firstLaunchPromptAnswered;
 
@@ -785,7 +812,7 @@ public sealed class TestDriver(
 		return CropToBannerRegion(screen);
 	}
 
-	/// <summary>Copies out the rows this fixture's notification banner occupies.</summary>
+	/// <summary>Copies out the rows this device config's notification banner occupies.</summary>
 	/// <param name="screen">A full-screen capture, left as it was.</param>
 	/// <returns>The banner's rows of that capture.</returns>
 	private Image<Rgb24> CropToBannerRegion(Image<Rgb24> screen)

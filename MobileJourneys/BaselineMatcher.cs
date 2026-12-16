@@ -9,13 +9,13 @@ namespace MobileJourneys;
 /// A step's baseline, held decoded so that polling for a match pays the decode once rather than
 /// once per capture. Obtained from <see cref="ScreenshotManager.TryLoadBaseline"/>, which returns
 /// <c>null</c> for a step that has no baseline yet. Owned by the caller for the length of one
-/// step's polling, so fixtures running in parallel share nothing.
+/// step's polling, so devices running in parallel share nothing.
 /// </summary>
 /// <param name="baseline">The decoded baseline image, disposed with this instance.</param>
-/// <param name="testStep">The step the baseline belongs to; supplies the fixture's thresholds.</param>
+/// <param name="testStep">The step the baseline belongs to; supplies the device config's thresholds.</param>
 public sealed class BaselineMatcher(Image baseline, TestStep testStep) : IDisposable
 {
-	/// <summary>Whether an image matches the baseline within the fixture's pixel budget.</summary>
+	/// <summary>Whether an image matches the baseline within the device config's pixel budget.</summary>
 	/// <param name="actual">The screenshot image at full device resolution.</param>
 	/// <param name="maskRegions">Regions to exclude from comparison, in the image's pixel coordinates.</param>
 	public bool Matches(Image<Rgb24> actual, Rectangle[] maskRegions) =>

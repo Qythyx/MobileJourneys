@@ -2,7 +2,7 @@ namespace MobileJourneys;
 
 /// <summary>
 /// Verifies external dependencies (Appium, Xcode tools, Android SDK platform-tools)
-/// required to drive the configured fixtures. <see cref="Framework.SuiteRunner"/>
+/// required to drive the devices of the suite's device configs. <see cref="Framework.SuiteRunner"/>
 /// calls <see cref="Verify"/> at the start of every run; missing dependencies fail
 /// early with an actionable install hint instead of producing cryptic Appium errors
 /// later in the session.
@@ -12,12 +12,12 @@ public static class DependencyChecker
 	private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
 
 	/// <summary>
-	/// Probes every external binary the configured fixtures need. Throws
+	/// Probes every external binary the devices of the suite's device configs need. Throws
 	/// <see cref="InvalidOperationException"/> with an install hint on the first
 	/// missing or non-functional dependency.
 	/// </summary>
 	/// <param name="config">Framework configuration; only platforms present in
-	/// <see cref="FrameworkConfig.PlatformConfigs"/> are checked.</param>
+	/// <see cref="FrameworkConfig.DeviceConfigs"/> are checked.</param>
 	public static void Verify(FrameworkConfig config)
 	{
 		// Appium is always required — the framework starts a local Appium server
@@ -28,11 +28,9 @@ public static class DependencyChecker
 			"Install Appium 2.x: `npm install -g appium@2` (and ensure node/npm are on PATH)."
 		);
 
-		foreach (
-			var platformConfig in config.PlatformConfigs.GroupBy(static p => p.Platform).Select(static g => g.First())
-		)
+		foreach (var deviceConfig in config.DeviceConfigs.GroupBy(static p => p.Platform).Select(static g => g.First()))
 		{
-			platformConfig.VerifyDependencies();
+			deviceConfig.VerifyDependencies();
 		}
 	}
 

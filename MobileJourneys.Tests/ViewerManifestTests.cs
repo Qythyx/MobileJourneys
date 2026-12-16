@@ -13,17 +13,17 @@ public sealed class ViewerManifestTests
 	public void BuildJsListsFilesInTheSameOrderWhateverOrderTheyWereStoredIn()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		storage.WriteBaseline(new(TestFixtures.Ios, "Beta", "01 Step", "Beta"), [0]);
-		storage.WriteBaseline(new(TestFixtures.Ios, "Alpha", "02 Step", "Alpha"), [0]);
-		storage.WriteBaseline(new(TestFixtures.Ios, "Alpha", "01 Step", "Alpha"), [0]);
-		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Journey");
-		var config = new FrameworkConfig("Tests", [TestFixtures.Ios], [journey]) { Storage = storage };
+		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Beta", "01 Step", "Beta"), [0]);
+		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Alpha", "02 Step", "Alpha"), [0]);
+		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Alpha", "01 Step", "Alpha"), [0]);
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Journey");
+		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [journey]) { Storage = storage };
 
 		var js = ViewerManifest.BuildJs(config);
 
 		const string Prefix = "window.MANIFEST = ";
 		using var manifest = JsonDocument.Parse(js[Prefix.Length..^1]);
-		var files = manifest.RootElement.GetProperty("files").GetProperty(TestFixtures.Ios.DeviceName);
+		var files = manifest.RootElement.GetProperty("files").GetProperty(TestDeviceConfigs.Ios.Name);
 		_ = files
 			.GetProperty("extraneous")
 			.EnumerateArray()

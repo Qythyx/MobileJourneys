@@ -1093,8 +1093,8 @@
 			let found = null;        // { name, path } of the journey or branch last found with /, which ← / → open from the graph
 			let picker = null;       // while the picker is open: what openPicker was given, its entries, and the active one
 			let chord = null, chordTimer = null, runEvents = null, clockTimer = null;
-			// The rerun being watched, built from the events its process reports. `steps` maps a fixture
-			// to that fixture's "container/step" results; `scope` maps each device the run covers to the
+			// The rerun being watched, built from the events its process reports. `steps` maps a device config to
+			// its "container/step" results; `scope` maps each device the run covers to the
 			// "container/step" keys it runs there, or null for all of them, which render as pending
 			// (yellow) until they report.
 			let run = null;
@@ -2182,13 +2182,13 @@
 			// Everything the event stream fills in. A dropped connection replays the run from its first
 			// event, so this is reset on every (re)connect and rebuilt rather than added to.
 			function emptyRunProgress() {
-				return { fixtures: null, log: null, steps: new Map(), progress: new Map(), skipped: [], stale: false, finished: false };
+				return { deviceConfigs: null, log: null, steps: new Map(), progress: new Map(), skipped: [], stale: false, finished: false };
 			}
-			// One fixture's counts, keyed by device. `steps` above is keyed by container/step because it
+			// One device config's counts, keyed by its name. `steps` above is keyed by container/step because it
 			// paints thumbnails, which collapses a step several journeys share into one entry — so it can
 			// never count how many steps ran. `seen` keys by journey too, so it counts each step once
 			// even when a journey runs again after its session was replaced.
-			function fixtureProgress(cfg) {
+			function deviceConfigProgress(cfg) {
 				let p = run.progress.get(cfg);
 				if (!p) {
 					p = { journeysTotal: 0, stepsTotal: 0, journeysDone: 0, stepsDone: 0, seen: new Set(), ready: false, skipReason: null, retryReason: null, firstStepAt: 0 };
@@ -2217,24 +2217,24 @@
 			function applyRunEvent(ev) {
 				switch (ev.type) {
 					case "run-started":
-						run.fixtures = ev.fixtures;
+						run.deviceConfigs = ev.deviceConfigs;
 						run.log = ev.log;
-						for (const f of ev.fixtures) {
-							Object.assign(fixtureProgress(f.config), { journeysTotal: f.journeys, stepsTotal: f.steps });
+						for (const f of ev.deviceConfigs) {
+							Object.assign(deviceConfigProgress(f.config), { journeysTotal: f.journeys, stepsTotal: f.steps });
 						}
 						break;
-					case "fixture-ready":
-						fixtureProgress(ev.config).ready = true;
+					case "device-config-ready":
+						deviceConfigProgress(ev.config).ready = true;
 						break;
-					case "fixture-retrying":
-					case "fixture-start-retrying":
-						fixtureProgress(ev.config).retryReason = ev.reason;
+					case "device-config-retrying":
+					case "device-config-start-retrying":
+						deviceConfigProgress(ev.config).retryReason = ev.reason;
 						break;
-					case "fixture-skipped":
+					case "device-config-skipped":
 						// The runner words a stale-assemblies crash exactly this way, and it is the one failure
 						// a rebuild-and-rerun actually fixes.
 						run.stale = run.stale || ev.reason.includes("Rebuild with -p:EmbedAssemblies=true");
-						fixtureProgress(ev.config).skipReason = ev.reason;
+						deviceConfigProgress(ev.config).skipReason = ev.reason;
 						// A whole device dropping out of the run is worth reading, and a toast is gone before
 						// it can be. The panel holds every skip until it is dismissed.
 						run.skipped.push({ config: ev.config, journeys: ev.journeys, reason: ev.reason });
@@ -2244,9 +2244,9 @@
 						let steps = run.steps.get(ev.config);
 						if (!steps) { steps = new Map(); run.steps.set(ev.config, steps); }
 						steps.set(ev.container + "/" + ev.step, ev.passed ? "pass" : "fail");
-						const p = fixtureProgress(ev.config);
-						// Each fixture's own clock: they reach their first step minutes apart, so a rate
-						// measured from the run's start would badly underestimate a late starter.
+						const p = deviceConfigProgress(ev.config);
+						// A clock for each device config's part of the run: they reach their first step minutes
+						// apart, so a rate measured from the run's start would badly underestimate a late starter.
 						if (!p.firstStepAt) { p.firstStepAt = Date.now(); }
 						const stepKey = ev.container + "/" + ev.step + "/" + ev.journey;
 						if (!p.seen.has(stepKey)) { p.seen.add(stepKey); p.stepsDone++; }
@@ -2256,7 +2256,7 @@
 						break;
 					}
 					case "journey-completed":
-						fixtureProgress(ev.config).journeysDone++;
+						deviceConfigProgress(ev.config).journeysDone++;
 						break;
 					case "process-exited":
 						finishRun(ev);
@@ -2300,8 +2300,8 @@
 				);
 			}
 
-			// Everything about the run that needs reading rather than glancing at: fixtures that dropped
-			// out, the output of a runner that died without reporting a step, and where the run log is.
+			// Everything about the run that needs reading rather than glancing at: device configs whose journeys
+			// were dropped, the output of a runner that died without reporting a step, and where the run log is.
 			// Stays up until dismissed.
 			function showRunProblems() {
 				const parts = run.skipped.map((s) =>
@@ -2309,7 +2309,7 @@
 				if (run.output) { parts.push(`-- process output (exit code ${run.exitCode}) --\n${run.output.join("\n")}`); }
 				if (run.log) { parts.push(`Run log: ${run.log}`); }
 				const heading = run.skipped.length > 0
-					? `${run.description} — ${plural(run.skipped.length, "fixture")} skipped`
+					? `${run.description} — ${plural(run.skipped.length, "device")} skipped`
 					: `${run.description} — exit code ${run.exitCode}`;
 				const runner = $("#runner");
 				runner.querySelector("b").textContent = heading;
@@ -2762,7 +2762,7 @@
 			// Which devices this run covers. Known exactly once run-started arrives; before that, the
 			// devices the run was asked for.
 			function runConfigs() {
-				if (run.fixtures) { return run.fixtures.map((f) => f.config); }
+				if (run.deviceConfigs) { return run.deviceConfigs.map((f) => f.config); }
 				return [...run.scope.keys()];
 			}
 
@@ -2824,9 +2824,9 @@
 				return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 			};
 
-			// How much longer the run needs: the slowest fixture decides, since they finish independently
-			// and the run is over when the last one is. One with no steps behind it yet predicts nothing,
-			// so it sits the estimate out.
+			// How much longer the run needs: the slowest device config's part of the run decides, since the
+			// parts finish independently and the run is over when the last one is. One with no steps behind
+			// it yet predicts nothing, so it sits the estimate out.
 			function remainingMs() {
 				let slowest = null;
 				for (const p of run.progress.values()) {

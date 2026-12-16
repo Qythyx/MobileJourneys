@@ -25,12 +25,12 @@ on. The tests are a plain console application that you run with `dotnet run`.
 The runner runs on macOS and needs the .NET SDK and these tools. At start-up it checks for the ones
 your platforms need (for iOS, only that `xcrun` runs) and says how to install one that is missing.
 
-| Tool                                                    | Needed for      | Install                                                                                                                                            |
-| ------------------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Appium 2.x](https://appium.io/)                        | Every run       | `npm install -g appium@2` (with `node` and `npm` on the `PATH`)                                                                                    |
-| Xcode, with the iOS simulator runtime your fixtures use | iOS devices     | Install Xcode from the App Store, and add runtimes in Xcode's Settings → Components                                                                |
-| Android SDK platform-tools (`adb`)                      | Android devices | Android Studio → SDK Manager → "Android SDK Platform-Tools", or [standalone download](https://developer.android.com/tools/releases/platform-tools) |
-| `ANDROID_HOME` set to the SDK                           | Android devices | `export ANDROID_HOME=$HOME/Library/Android/sdk` (the usual macOS path)                                                                             |
+| Tool                                                          | Needed for      | Install                                                                                                                                            |
+| ------------------------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Appium 2.x](https://appium.io/)                              | Every run       | `npm install -g appium@2` (with `node` and `npm` on the `PATH`)                                                                                    |
+| Xcode, with the iOS simulator runtime your device configs use | iOS devices     | Install Xcode from the App Store, and add runtimes in Xcode's Settings → Components                                                                |
+| Android SDK platform-tools (`adb`)                            | Android devices | Android Studio → SDK Manager → "Android SDK Platform-Tools", or [standalone download](https://developer.android.com/tools/releases/platform-tools) |
+| `ANDROID_HOME` set to the SDK                                 | Android devices | `export ANDROID_HOME=$HOME/Library/Android/sdk` (the usual macOS path)                                                                             |
 
 Appium also needs its drivers, which the runner doesn't check: `appium driver install xcuitest@9`
 and `appium driver install uiautomator2@4`.
@@ -87,19 +87,19 @@ step 5 gets `config` and `deviceId`. An app with no backend leaves out `IJourney
 
 ### 3. Define the devices
 
-Each `PlatformConfig` is a **fixture**: a device configuration (model, theme and language) that
+Each `DeviceConfig` is a **device config**: one kind of device (its model, theme and language) that
 every journey runs on.
 
 ```csharp
-public static class MyAppPlatforms
+public static class MyAppDeviceConfigs
 {
     private const string AppId = "com.example.myapp";
 
-    public static readonly IReadOnlyList<PlatformConfig> All =
+    public static readonly IReadOnlyList<DeviceConfig> All =
     [
-        new IosPlatformConfig(
+        new IosDeviceConfig(
             PlatformVersion: "26.2",
-            DeviceName: "iPhone 17 Pro",
+            Name: "iPhone 17 Pro",
             IsLightTheme: true,
             AppLocale: CultureInfo.GetCultureInfo("en-US"),
             AppIdentifier: AppId,
@@ -108,9 +108,9 @@ public static class MyAppPlatforms
             NotificationBannerBottom: 412,
             ColorTolerance: 9,
             MaxDiffPixelPercentage: 0),
-        new AndroidPlatformConfig(
+        new AndroidDeviceConfig(
             PlatformVersion: "15",
-            DeviceName: "Pixel 8",
+            Name: "Pixel 8",
             AvdName: "Pixel_8_API35",
             IsLightTheme: true,
             AppLocale: CultureInfo.GetCultureInfo("en-US"),
@@ -125,15 +125,16 @@ public static class MyAppPlatforms
 }
 ```
 
-- `DeviceName` names the fixture and its screenshot folder. On iOS it is also the simulator's name;
-  on Android, `AvdName` names the AVD.
+- `Name` names the device config and its screenshot folder. On iOS it is also the
+  simulator's name; on Android, `AvdName` names the AVD.
 - `AppBinaryPath` points at the app, built before a run. A MAUI APK must embed its assemblies
   (`-p:EmbedAssembliesIntoApk=true`).
 - `MainActivity` is the activity the Appium session opens on; `null` means
   `<AppIdentifier>.MainActivity`, so give a MAUI app's `[Activity]` that `Name`. Each journey starts
   the app through its enabled launcher entry instead, as a tap on its home-screen icon does, and
   needs at least one enabled; with several, it starts the first the system lists.
-- `AppLocale` must name a region (`en-US`, not `en`). Android fixtures need Android 13 or later.
+- `AppLocale` must name a region (`en-US`, not `en`). An Android device config must describe Android
+  13 or later.
 - A step passes when no more than `MaxDiffPixelPercentage` percent of its pixels differ from the
   baseline by more than `ColorTolerance`, the sum of the red, green and blue differences. Android
   renders less consistently, so it usually needs a larger tolerance.
@@ -141,14 +142,14 @@ public static class MyAppPlatforms
   for a banner; the action that triggers the notification calls `driver.CaptureEmptyBannerRegion()`
   first, after backgrounding the app. A step that compares only the banner masks everything below it
   with the mask ID `TestDriver.AutomationIdBelowNotification`.
-- `MasksNotificationBannerAppIcon` on an iOS fixture leaves the app icon out of every comparison of
-  a banner capture, while its text and layout are still compared:
-  `new IosPlatformConfig(...) { MasksNotificationBannerAppIcon = true }`. Set it for an app that
+- `MasksNotificationBannerAppIcon` on an iOS device config leaves the app icon out of every
+  comparison of a banner capture, while its text and layout are still compared:
+  `new IosDeviceConfig(...) { MasksNotificationBannerAppIcon = true }`. Set it for an app that
   switches its icon, since iOS can go on drawing the previous icon in banners for some time after a
   switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
   the small icon the app picks.
-- `Instances` runs a fixture on several devices at once:
-  `new IosPlatformConfig(...) { Instances = 3 }`.
+- `Instances` runs a device config's journeys on several devices at once: `new IosDeviceConfig(...)
+  { Instances = 3 }`.
 - `WaitBudget` is how long each wait for the app may take.
 
 ### 4. Write journeys
@@ -208,7 +209,7 @@ internal static class Program
 {
     public static Task<int> Main(string[] args) =>
         SuiteRunner.RunAsync(
-            new FrameworkConfig("MyApp UI Tests", MyAppPlatforms.All, [.. Journeys.All])
+            new FrameworkConfig("MyApp UI Tests", MyAppDeviceConfigs.All, [.. Journeys.All])
             {
                 // Leave Backend out if the app needs no stand-in backend.
                 Backend = new(
@@ -220,10 +221,10 @@ internal static class Program
 }
 ```
 
-Each fixture runs its journeys on its devices, one Appium session per device at a time. To put a
-device into a state the app keeps across launches before any journey runs on it, set
-`PrepareDevice = driver => …` beside `Backend`: it runs once for each session, after the backend is
-attached and before the session's first journey, and again on a session that replaces one that died.
+Each device config's journeys run on its devices, one Appium session per device at a time. To put a
+device into a state the app keeps across launches before any journey runs on it, set `PrepareDevice
+= driver => …` beside `Backend`: it runs once for each session, after the backend is attached and
+before the session's first journey, and again on a session that replaces one that died.
 
 The exit code is 0 when all journeys passed, 1 when any failed and 2 for a bad command line.
 
@@ -252,13 +253,13 @@ Define `RepoRoot` in your repository's root `Directory.Build.props`:
 # No arguments: choose what to do from a menu
 dotnet run --project test/MyApp.UITests
 
-# Every journey on every fixture
+# Every journey for every device config
 dotnet run --project test/MyApp.UITests -- --run
 
-# Named journeys, on every fixture
+# Named journeys, for every device config
 dotnet run --project test/MyApp.UITests -- --run --journey Login --journey Logout
 
-# One journey on one fixture: --filter matches part of "{device}.{journey}"
+# One journey for one device config: --filter matches part of "{device}.{journey}"
 dotnet run --project test/MyApp.UITests -- --run --journey Login --filter "iPhone 17 Pro"
 
 # Only the journeys that failed last time
@@ -276,7 +277,7 @@ dotnet run --project test/MyApp.UITests -- --help
 ```
 
 Only `--run` starts a run; the other selection flags narrow it. At a terminal the runner shows live
-progress per fixture; with its output redirected, as in CI, it prints one line per step.
+progress per device config; with its output redirected, as in CI, it prints one line per step.
 
 ### The run log
 
@@ -287,7 +288,7 @@ prints that path. Appium's `appium.log` is beside it.
 ## Screenshots
 
 Baselines are stored under
-`<test project>/Screenshots/<DeviceName>/<journey or branch path>/<NN> <step>.png`.
+`<test project>/Screenshots/<device config name>/<journey or branch path>/<NN> <step>.png`.
 
 A step with no baseline fails and keeps its screenshot as `.new` until you accept it in the viewer.
 A failing step leaves these files beside its baseline, and the next passing run deletes them:
@@ -310,9 +311,10 @@ journey's screenshots, marking failures, new screenshots and files no journey us
 
 Run with `--review` to serve the viewer locally, where you can also act on what it shows:
 
-- Accept a new screenshot as the baseline, or discard it, or accept every one on a fixture at once.
+- Accept a new screenshot as the baseline, or discard it, or accept every one for a device config at
+  once.
 - Delete the files no journey uses.
-- Rerun a journey, on one fixture, on every fixture or on those where it failed.
+- Rerun a journey for one device config, for every device config or for those where it failed.
 
 Press `?` in the page for its keyboard shortcuts.
 
@@ -320,7 +322,7 @@ Press `?` in the page for its keyboard shortcuts.
 
 Subclass `JourneyAction` and override `Execute(TestDriver)`, or `Expectation` and override
 `Verify(TestDriver)`. The `TestDriver` finds elements, taps, types, handles alerts and takes
-screenshots. On Android, `AndroidPlatformConfig.ListEnabledLauncherEntries` lists the app's enabled
+screenshots. On Android, `AndroidDeviceConfig.ListEnabledLauncherEntries` lists the app's enabled
 launcher entries, for an expectation that checks which icon the launcher shows. Overriding `Name`
 gives a wrapper the baseline filename of the action it wraps:
 

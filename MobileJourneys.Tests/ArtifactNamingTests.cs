@@ -6,7 +6,7 @@ namespace MobileJourneys.Tests;
 [TestFixture]
 public sealed class ArtifactNamingTests
 {
-	private static TestStep Step => new(TestFixtures.Android, "Journey", "01 Step", "Journey");
+	private static TestStep Step => new(TestDeviceConfigs.Android, "Journey", "01 Step", "Journey");
 
 	[Test]
 	public void DiffFileNameRoundTripsPercentageAndPixelCount()

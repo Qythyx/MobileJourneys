@@ -1,68 +1,94 @@
-using System.Runtime.CompilerServices;
-
 namespace MobileJourneys;
 
 /// <summary>
-/// Defines a complete journey test: a mock scenario, initial screen expectations,
-/// and a sequence of action+expectation steps that each produce a screenshot baseline.
+/// The root of a tree of journeys sharing one mock scenario and initial screen. It holds the scenario, the
+/// initial-screen expectations and the steps every journey of the tree shares; its <see cref="Branch"/>
+/// children hold steps shared by several journeys, and a childless branch the steps of one journey. A
+/// definition with no children is itself one journey. Runs on phones that don't fold; a
+/// <see cref="FoldableJourneyDefinition"/> runs on phones that fold.
 /// </summary>
-/// <param name="Scenario">The mock backend configuration for this journey.</param>
-/// <param name="InitialExpect">Expectations for the initial screen before any steps execute.</param>
-/// <param name="Steps">The sequence of action+expectation steps.</param>
-/// <param name="Name">Auto-populated from the property name via CallerMemberName.</param>
-/// <param name="InitialMaskElements">AutomationIds of elements whose bounds are excluded from the initial
-/// screenshot's stabilization check and diff (e.g., an animated spinner on a scenario that opens directly
-/// onto a loading screen). Equivalent to <see cref="JourneyStep.MaskElements"/> but for the initial screen.
-/// Specify by name, since it follows the CallerMemberName-populated <paramref name="Name"/>.</param>
-public sealed record JourneyDefinition(
-	IJourneyEnvironment Scenario,
-	Expectation[] InitialExpect,
-	JourneyStep[] Steps,
-	string[]? InitialMaskElements = null,
-	[CallerMemberName] string Name = ""
-)
+/// <param name="scenario">The mock backend configuration for every journey in the tree.</param>
+/// <param name="initialExpect">Expectations for the initial screen before any steps execute.</param>
+/// <param name="steps">Steps common to every journey in the tree, executed after the initial screen.</param>
+/// <param name="children">The branches that diverge after the root's steps; empty for a definition that is itself
+/// one journey.</param>
+/// <param name="initialMaskElements">AutomationIds of elements whose bounds are excluded from the initial
+/// screenshot's stabilization check and diff.</param>
+/// <param name="name">Names the root screenshot folder, and the journey of a definition without children.</param>
+public class JourneyDefinition(
+	IJourneyEnvironment scenario,
+	Expectation[] initialExpect,
+	JourneyStep[] steps,
+	Branch[] children,
+	string[] initialMaskElements,
+	string name
+) : Branch(name, steps, children)
 {
+	/// <summary>The mock backend configuration for every journey in the tree.</summary>
+	public IJourneyEnvironment Scenario { get; } = scenario;
+
 	/// <summary>The initial-screen expectations. Validated to be non-empty at construction.</summary>
 	public Expectation[] InitialExpect { get; } =
-		InitialExpect.Length > 0
-			? InitialExpect
-			: throw new ArgumentException("Must contain at least one element.", nameof(InitialExpect));
+		initialExpect.Length > 0
+			? initialExpect
+			: throw new ArgumentException("Must contain at least one element.", nameof(initialExpect));
 
 	/// <summary>
-	/// Step name for the initial screenshot, derived from the first expectation.
+	/// AutomationIds of elements whose bounds are excluded from the initial screenshot's stabilization check
+	/// and diff (e.g., an animated spinner on a scenario that opens directly onto a loading screen). Equivalent
+	/// to <see cref="JourneyStep.MaskElements"/> but for the initial screen.
 	/// </summary>
-	public string InitialName => InitialExpect[0].Label;
+	public string[] InitialMaskElements { get; } = initialMaskElements;
 
 	/// <summary>
-	/// Per-step screenshot container paths ('/'-separated, relative to the platform folder), one
-	/// entry per step including the initial screenshot. Set by <see cref="JourneyTree.Flatten"/>;
-	/// <c>null</c> stores every step under <see cref="Name"/> (the flat, single-folder layout).
+	/// Yields one <see cref="Journey"/> per childless branch, or a single journey named after the root when it
+	/// has no children. Each journey's steps are the concatenation of every node's steps along the root→leaf
+	/// path, and each step's screenshot container is the folder path of the node that owns it.
 	/// </summary>
-	internal string[]? StepContainers { get; init; }
-
-	/// <summary>Returns the screenshot container path for a step.</summary>
-	/// <param name="stepNumber">1-based step number; 1 is the initial screenshot.</param>
-	internal string ContainerForStep(int stepNumber) => StepContainers?[stepNumber - 1] ?? Name;
-
-	/// <summary>The distinct screenshot container paths this journey's steps are stored under.</summary>
-	internal IEnumerable<string> Containers => StepContainers?.Distinct() ?? [Name];
-
-	/// <summary>Formats a baseline filename stem from a 1-based step number and a name.</summary>
-	public static string FormatStepName(int number, string name) => $"{number:D2} {name}";
-
-	/// <summary>
-	/// Yields the container path and baseline filename stem (without extension) for every step in
-	/// this journey, in order.
-	/// </summary>
-	public IEnumerable<(string Container, string StepName)> ExpectedStepLocations()
+	/// <exception cref="ArgumentException">A branch below the root has neither steps nor children.</exception>
+	internal IEnumerable<Journey> Flatten()
 	{
-		yield return (ContainerForStep(1), FormatStepName(1, InitialName));
-		for (var i = 0; i < Steps.Length; i++)
+		if (Children.Length == 0)
 		{
-			yield return (ContainerForStep(i + 2), FormatStepName(i + 2, Steps[i].Name));
+			yield return new(this, Name, Steps, [.. Enumerable.Repeat(Name, Steps.Length + 1)]);
+			yield break;
+		}
+
+		// The prefix containers cover the initial screenshot plus the root's own steps.
+		var rootContainers = new List<string>(Enumerable.Repeat(Name, Steps.Length + 1));
+		foreach (var journey in FlattenChildren(Children, Name, [.. Steps], rootContainers))
+		{
+			yield return journey;
 		}
 	}
 
-	/// <inheritdoc/>
-	public override string ToString() => Name;
+	private IEnumerable<Journey> FlattenChildren(
+		Branch[] children,
+		string parentPath,
+		List<JourneyStep> prefixSteps,
+		List<string> prefixContainers
+	)
+	{
+		foreach (var child in children)
+		{
+			var path = $"{parentPath}/{child.Name}";
+			var steps = new List<JourneyStep>(prefixSteps);
+			steps.AddRange(child.Steps);
+			var containers = new List<string>(prefixContainers);
+			containers.AddRange(Enumerable.Repeat(path, child.Steps.Length));
+
+			// A childless node is terminal — emit its journey; otherwise recurse into its children.
+			if (child.Children.Length > 0)
+			{
+				foreach (var journey in FlattenChildren(child.Children, path, steps, containers))
+				{
+					yield return journey;
+				}
+			}
+			else
+			{
+				yield return new(this, child.Name, [.. steps], [.. containers]);
+			}
+		}
+	}
 }

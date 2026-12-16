@@ -13,13 +13,17 @@ using SixLabors.ImageSharp.PixelFormats;
 namespace MobileJourneys;
 
 /// <summary>
-/// Android emulator fixture (UiAutomator2).
+/// A device config for an Android emulator (UiAutomator2).
 /// </summary>
 /// <param name="PlatformVersion">The Android version, e.g., "15".</param>
-/// <param name="DeviceName">Names the fixture: unique within the suite, and the name of its screenshot folder.</param>
+/// <param name="Name">
+/// Names the device config: unique within the suite, and the name of its screenshot folder.
+/// </param>
 /// <param name="AvdName">The Android Virtual Device name (e.g., "Pixel_8_API35").</param>
 /// <param name="IsLightTheme">When <c>true</c>, the system theme is forced to light before each journey.</param>
-/// <param name="AppLocale">The locale the framework launches the app in on this fixture, such as ja-JP.</param>
+/// <param name="AppLocale">
+/// The locale the framework launches the app in on this device config's devices, such as ja-JP.
+/// </param>
 /// <param name="AppIdentifier">Package name (e.g., "jp.beercats.beerbox").</param>
 /// <param name="AppBinaryPath">Absolute path to the signed .apk.</param>
 /// <param name="MainActivity">
@@ -30,9 +34,9 @@ namespace MobileJourneys;
 /// <param name="NotificationBannerBottom">Where a notification banner's bottom edge sits on this device, in screenshot pixels.</param>
 /// <param name="ColorTolerance">Permitted per-pixel color delta (sum of R, G, B deltas) when comparing against baselines.</param>
 /// <param name="MaxDiffPixelPercentage">Percentage of pixels permitted to exceed <paramref name="ColorTolerance"/> before the step fails.</param>
-public sealed partial record AndroidPlatformConfig(
+public sealed partial record AndroidDeviceConfig(
 	string PlatformVersion,
-	string DeviceName,
+	string Name,
 	string AvdName,
 	bool IsLightTheme,
 	CultureInfo AppLocale,
@@ -43,7 +47,7 @@ public sealed partial record AndroidPlatformConfig(
 	int NotificationBannerBottom,
 	int ColorTolerance,
 	double MaxDiffPixelPercentage
-) : PlatformConfig(PlatformVersion, DeviceName, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
+) : DeviceConfig(PlatformVersion, Name, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
 {
 	/// <inheritdoc/>
 	public override TestPlatform Platform => TestPlatform.Android;
@@ -94,7 +98,7 @@ public sealed partial record AndroidPlatformConfig(
 	/// <summary>
 	/// Selects the Nth item in the MAUI Picker with the given AutomationId on Android.
 	/// </summary>
-	/// <param name="driver">The test driver bound to this Android fixture.</param>
+	/// <param name="driver">The test driver bound to one of this Android device config's devices.</param>
 	/// <param name="automationId">The AutomationId of the Picker element.</param>
 	/// <param name="itemIndex">Zero-based index of the item to select.</param>
 	public static void SelectPickerItem(TestDriver driver, string automationId, int itemIndex)
@@ -356,12 +360,24 @@ public sealed partial record AndroidPlatformConfig(
 	internal override void ClearAppLogs(string deviceId) => _ = RunAdb(deviceId, "logcat", "-c");
 
 	/// <inheritdoc/>
-	/// <remarks>
-	/// Raw pixels rather than a PNG. Compressing the PNG runs on the emulated device and is most of
-	/// what a capture costs, only for the host to decode it straight back into these same pixels.
-	/// </remarks>
-	internal override Image<Rgb24> CaptureDeviceScreen(string deviceId)
+	internal override Image<Rgb24> CaptureScreen(
+		AppiumDriver driver,
+		string deviceId,
+		FoldableScreen screen,
+		bool includesSystemUi
+	) =>
+		// The session's capture leaves system UI out; everything else goes through the session.
+		throw new NotImplementedException();
+
+	/// <summary>Captures the screen in use through <c>adb</c>, with any system UI drawn over the app.</summary>
+	/// <param name="deviceId">The emulator.</param>
+	/// <param name="screen">The screen the app is on.</param>
+	/// <returns>The screen.</returns>
+	private static Image<Rgb24> CaptureThroughAdb(string deviceId, FoldableScreen screen)
 	{
+		// Raw pixels rather than a PNG. Compressing the PNG runs on the emulated device and is most of what a
+		// capture costs, only for the host to decode it straight back into these same pixels. On a device that
+		// folds, the display in use is named, since a capture of both displays at once is corrupt.
 		var result = ProcessRunner.RunForBytes(
 			AdbPath,
 			["-s", deviceId, "exec-out", "screencap"],
@@ -493,7 +509,7 @@ public sealed partial record AndroidPlatformConfig(
 	/// <summary>The first Android version with per-app locales, which <see cref="LaunchApp"/> sets.</summary>
 	private const int MinimumVersionForAppLocales = 13;
 
-	/// <summary>Checks that <see cref="PlatformConfig.PlatformVersion"/> is one the framework can launch the app on.</summary>
+	/// <summary>Checks that <see cref="DeviceConfig.PlatformVersion"/> is one the framework can launch the app on.</summary>
 	/// <exception cref="InvalidOperationException">The version is not a number, or is older than Android 13.</exception>
 	internal void VerifyPlatformVersion()
 	{
@@ -544,46 +560,15 @@ public sealed partial record AndroidPlatformConfig(
 		_ = RunAdb(deviceId, "reverse", "--remove", $"tcp:{port}");
 
 	/// <inheritdoc/>
-	/// <remarks>
-	/// Instances already running are kept while they are fresh, and all of them are stopped and
-	/// booted again once any has been up longer than <see cref="MaxInstanceAge"/>. An emulator gets
-	/// slower the longer it runs, several times over within a few days, and a boot from its
-	/// quick-boot snapshot takes seconds. Instances are killed rather than stopped gracefully, since a
-	/// writable instance stopped gracefully saves its snapshot, and the boot would load the very state
-	/// it was stopped to escape. They are found in the process table, which cannot block on one that
-	/// is wedged.
-	/// <para/>
-	/// An AVD may be shared only by instances that all run read-only: the emulator refuses to start a
-	/// read-only instance beside a writable one, so a writable instance is stopped too when the
-	/// fixture wants several. A lone instance runs writable.
-	/// <para/>
-	/// Every instance runs without a window. macOS drops an emulator whose window is covered to
-	/// background priority, where its virtual CPUs share the few efficiency cores, and the app then
-	/// takes longer to start than a journey waits. An instance found running with a window is stopped
-	/// for the same reason.
-	/// <para/>
-	/// An instance started here that exits before every instance has attached is replaced once by
-	/// another, and the retry is reported; if the replacement exits too, starting fails.
-	/// </remarks>
-	internal override IReadOnlyList<string> StartDevices(
-		TimeSpan timeout,
-		Action<string> reportRetry,
-		RunLog log,
-		CancellationToken cancellationToken
-	)
+	internal override void StopRunningDevices(TimeSpan timeout, RunLog log, CancellationToken cancellationToken)
 	{
+		// Killed rather than stopped gracefully, and found in the process table, which cannot block on an instance
+		// that is wedged.
 		var deadline = DateTime.UtcNow + timeout;
 		var running = RunningInstances();
-		var restartReasons = running
-			.Select(instance => ReasonToRestart(instance) is { } reason ? $"pid {PidOf(instance)}: {reason}" : null)
-			.OfType<string>()
-			.ToList();
-		if (restartReasons.Count > 0)
+		if (running.Count > 0)
 		{
-			log.Write(
-				this,
-				$"stopping all {running.Count} running instances of {AvdName}: {string.Join("; ", restartReasons)}"
-			);
+			log.Write(this, $"stopping all {running.Count} running instances of {AvdName}");
 			foreach (var instance in running)
 			{
 				Kill(PidOf(instance));
@@ -600,17 +585,23 @@ public sealed partial record AndroidPlatformConfig(
 
 				cancellationToken.Sleep(BootPollInterval);
 			}
-
-			running = [];
 		}
-		else if (running.Count > 0)
-		{
-			log.Write(
-				this,
-				$"keeping the running instances of {AvdName}: pids {string.Join(", ", running.Select(PidOf))}"
-			);
-		}
+	}
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// An instance that exits before it has attached is replaced once by another, and the retry is reported; if
+	/// the replacement exits too, starting fails.
+	/// </remarks>
+	internal override string StartDevice(
+		int worker,
+		TimeSpan timeout,
+		Action<string> reportRetry,
+		RunLog log,
+		CancellationToken cancellationToken
+	)
+	{
+		var deadline = DateTime.UtcNow + timeout;
 		StartedInstance StartAnother() => StartInstance(EmulatorArguments(RunsReadOnly), log);
 		List<StartedInstance> started = [];
 		while (running.Count + started.Count < Instances)
@@ -643,27 +634,17 @@ public sealed partial record AndroidPlatformConfig(
 		}
 	}
 
-	/// <summary>
-	/// How long an instance may have been up and still be kept for a run. Measured, instances a few
-	/// hours old launched apps as fast as a fresh boot, and ones a few days old six times slower; the
-	/// margin is wide because a restart costs well under a minute.
-	/// </summary>
-	private static readonly TimeSpan MaxInstanceAge = TimeSpan.FromHours(1);
+	/// <inheritdoc/>
+	internal override void StopDevice(string deviceId, RunLog log) => throw new NotImplementedException();
 
-	/// <summary>
-	/// Says why a running instance cannot be kept for this run: it runs writable where the fixture
-	/// wants read-only instances, or it runs with a window, or its age cannot be told, or it has been
-	/// up longer than <see cref="MaxInstanceAge"/>.
-	/// </summary>
-	/// <param name="instance">The instance, as <see cref="RunningInstances"/> lists it.</param>
-	/// <returns>Why it has to be restarted, or <c>null</c> when it can be kept.</returns>
-	private string? ReasonToRestart(string instance) =>
-		RunsReadOnly && !instance.Contains(ReadOnlyFlag, StringComparison.Ordinal) ? "it runs writable"
-		: !instance.Contains(NoWindowFlag, StringComparison.Ordinal) ? "it runs with a window"
-		: UptimeOf(PidOf(instance)) is not { } uptime ? "its age cannot be told"
-		: uptime > MaxInstanceAge
-			? $"it has been up for {uptime.TotalHours.ToString("F1", CultureInfo.InvariantCulture)} hours"
-		: null;
+	/// <inheritdoc/>
+	internal override FoldableScreen ReadScreen(AppiumDriver driver, string deviceId) =>
+		throw new NotImplementedException();
+
+	/// <inheritdoc/>
+	/// <remarks>Clears a lock screen the system can put up after a fold.</remarks>
+	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to) =>
+		throw new NotImplementedException();
 
 	/// <summary>How long a process has been running.</summary>
 	/// <param name="pid">The process.</param>
@@ -702,17 +683,22 @@ public sealed partial record AndroidPlatformConfig(
 
 	private const string NoWindowFlag = "-no-window";
 
-	/// <summary>
-	/// Whether this fixture's instances run read-only: the emulator lets several instances share an
-	/// AVD only when every one of them does.
-	/// </summary>
-	private bool RunsReadOnly => Instances > 1;
-
-	/// <summary>Builds the arguments that start an instance of this AVD without a window.</summary>
-	/// <param name="readOnly">Whether the instance runs read-only.</param>
+	/// <summary>Builds the arguments that start a read-only instance of this AVD without a window.</summary>
+	/// <param name="consolePort">The console port the instance listens on, which names its serial.</param>
 	/// <returns>The emulator's arguments.</returns>
-	private string[] EmulatorArguments(bool readOnly) =>
-		readOnly ? ["-avd", AvdName, NoWindowFlag, ReadOnlyFlag] : ["-avd", AvdName, NoWindowFlag];
+	private string[] EmulatorArguments(string consolePort) =>
+		// Read-only, since the emulator lets several instances share an AVD only when every one of them is. No
+		// window, since macOS drops an emulator whose window is covered to background priority, where its virtual
+		// CPUs share the few efficiency cores, and the app then takes longer to start than a journey waits.
+		throw new NotImplementedException();
+
+	/// <summary>
+	/// Picks a console port for a new instance that no running emulator and no other instance this process is
+	/// starting holds, and keeps it from being picked again while the instance starts, so that workers starting
+	/// emulators at once on different threads get different ports.
+	/// </summary>
+	/// <returns>The console port, which names the instance's serial.</returns>
+	private static string ReserveConsolePort() => throw new NotImplementedException();
 
 	/// <summary>An emulator instance that was started, known by its process and its output file.</summary>
 	/// <param name="Pid">
@@ -789,8 +775,7 @@ public sealed partial record AndroidPlatformConfig(
 	/// The instance is killed outright: stopped gracefully, a writable instance saves its quick-boot
 	/// snapshot, and the fresh boot would load the very state it was restarted to escape. Its process
 	/// is found from the console port its serial names, without asking the device, and it comes back
-	/// on that same port so the serial holds. It comes back read-only exactly when it ran read-only,
-	/// since the emulator refuses to mix the two among one AVD's instances.
+	/// on that same port so the serial holds.
 	/// </remarks>
 	internal override bool RestartDevice(string deviceId, TimeSpan timeout, RunLog log)
 	{

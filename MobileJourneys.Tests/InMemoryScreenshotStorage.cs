@@ -4,7 +4,7 @@ namespace MobileJourneys.Tests;
 
 /// <summary>
 /// In-memory <see cref="ScreenshotStorage"/> for unit tests. Files live in nested
-/// dictionaries keyed by platform device name, container path, and filename, using the
+/// dictionaries keyed by device config name, container path, and filename, using the
 /// same <see cref="ArtifactNaming"/> layout as <see cref="FilesystemScreenshotStorage"/>
 /// so the two backends produce the same observable behavior.
 /// </summary>
@@ -24,7 +24,7 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 			&& container.TryGetValue(fileName, out var bytes)
 			? bytes
 			: throw new FileNotFoundException(
-				$"No baseline '{fileName}' under '{testStep.Config.DeviceName}/{testStep.Container}'."
+				$"No baseline '{fileName}' under '{testStep.Config.Name}/{testStep.Container}'."
 			);
 	}
 
@@ -62,17 +62,17 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 		GetOrCreateContainer(testStep.Config, testStep.Container)[ArtifactNaming.ErrorTextFileName(testStep)] =
 			Encoding.UTF8.GetBytes(content);
 
-	protected override IReadOnlyList<StoredFile> ListFiles(PlatformConfig config) =>
-		_files.TryGetValue(config.DeviceName, out var platform)
+	protected override IReadOnlyList<StoredFile> ListFiles(DeviceConfig config) =>
+		_files.TryGetValue(config.Name, out var containers)
 			?
 			[
-				.. platform.SelectMany(container =>
+				.. containers.SelectMany(container =>
 					container.Value.Keys.Where(n => !n.StartsWith('.')).Select(n => new StoredFile(container.Key, n))
 				),
 			]
 			: [];
 
-	internal override bool HasFailureArtifacts(PlatformConfig config, JourneyDefinition journey) =>
+	internal override bool HasFailureArtifacts(DeviceConfig config, Journey journey) =>
 		journey.Containers.Any(container =>
 			Lookup(config, container) is { } files
 			&& files.Keys.Any(n => ArtifactNaming.IsFailureArtifactForJourney(n, journey.Name))
@@ -95,7 +95,7 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 		}
 	}
 
-	internal override void DeleteAllFailureArtifacts(PlatformConfig config, JourneyDefinition journey)
+	internal override void DeleteAllFailureArtifacts(DeviceConfig config, Journey journey)
 	{
 		foreach (var containerPath in journey.Containers)
 		{
@@ -115,10 +115,10 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 		}
 	}
 
-	internal override byte[]? ReadFile(PlatformConfig config, string container, string fileName) =>
+	internal override byte[]? ReadFile(DeviceConfig config, string container, string fileName) =>
 		Lookup(config, container) is { } files && files.TryGetValue(fileName, out var bytes) ? bytes : null;
 
-	protected override void DeleteFile(PlatformConfig config, StoredFile file)
+	protected override void DeleteFile(DeviceConfig config, StoredFile file)
 	{
 		if (Lookup(config, file.Container) is { } container)
 		{
@@ -126,20 +126,20 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 		}
 	}
 
-	protected override void DeleteEmptyContainers(PlatformConfig config)
+	protected override void DeleteEmptyContainers(DeviceConfig config)
 	{
-		if (!_files.TryGetValue(config.DeviceName, out var platform))
+		if (!_files.TryGetValue(config.Name, out var containers))
 		{
 			return;
 		}
 
-		foreach (var containerPath in platform.Where(c => c.Value.Count == 0).Select(c => c.Key).ToList())
+		foreach (var containerPath in containers.Where(c => c.Value.Count == 0).Select(c => c.Key).ToList())
 		{
-			_ = platform.Remove(containerPath);
+			_ = containers.Remove(containerPath);
 		}
 	}
 
-	// --- Test-only helpers (not on ScreenshotStorage) ---
+	#region Test-only helpers, not on ScreenshotStorage
 
 	/// <summary>Returns <c>true</c> when a <c>.new</c> capture exists for the given step.</summary>
 	internal bool NewScreenshotExists(TestStep testStep) =>
@@ -166,34 +166,36 @@ internal sealed class InMemoryScreenshotStorage : ScreenshotStorage
 		&& container.ContainsKey(ArtifactNaming.CrashLogFileName(testStep));
 
 	/// <summary>Returns the raw bytes stored for any artifact name (test introspection only).</summary>
-	internal byte[] ReadRaw(PlatformConfig config, string container, string fileName) =>
+	internal byte[] ReadRaw(DeviceConfig config, string container, string fileName) =>
 		Lookup(config, container) is { } files && files.TryGetValue(fileName, out var bytes)
 			? bytes
-			: throw new FileNotFoundException($"No artifact '{fileName}' under '{config.DeviceName}/{container}'.");
+			: throw new FileNotFoundException($"No artifact '{fileName}' under '{config.Name}/{container}'.");
 
 	/// <summary>Lists every stored file name under the container (test introspection only).</summary>
-	internal IReadOnlyList<string> ListAllFiles(PlatformConfig config, string container) =>
+	internal IReadOnlyList<string> ListAllFiles(DeviceConfig config, string container) =>
 		Lookup(config, container) is { } files ? [.. files.Keys] : [];
 
-	private Dictionary<string, byte[]>? Lookup(PlatformConfig config, string container) =>
-		_files.TryGetValue(config.DeviceName, out var platform) && platform.TryGetValue(container, out var files)
+	private Dictionary<string, byte[]>? Lookup(DeviceConfig config, string container) =>
+		_files.TryGetValue(config.Name, out var containers) && containers.TryGetValue(container, out var files)
 			? files
 			: null;
 
-	private Dictionary<string, byte[]> GetOrCreateContainer(PlatformConfig config, string container)
+	private Dictionary<string, byte[]> GetOrCreateContainer(DeviceConfig config, string container)
 	{
-		if (!_files.TryGetValue(config.DeviceName, out var platform))
+		if (!_files.TryGetValue(config.Name, out var containers))
 		{
-			platform = [];
-			_files[config.DeviceName] = platform;
+			containers = [];
+			_files[config.Name] = containers;
 		}
 
-		if (!platform.TryGetValue(container, out var files))
+		if (!containers.TryGetValue(container, out var files))
 		{
 			files = [];
-			platform[container] = files;
+			containers[container] = files;
 		}
 
 		return files;
 	}
+
+	#endregion Test-only helpers, not on ScreenshotStorage
 }

@@ -11,26 +11,26 @@ using Rectangle = System.Drawing.Rectangle;
 namespace MobileJourneys;
 
 /// <summary>
-/// A simulator/emulator fixture the test suite runs against. Concrete subclasses are
-/// <see cref="IosPlatformConfig"/> and <see cref="AndroidPlatformConfig"/>; consumers
+/// A kind of simulator or emulator the test suite runs against, and how to start and set it up. Concrete subclasses are
+/// <see cref="IosDeviceConfig"/> and <see cref="AndroidDeviceConfig"/>; consumers
 /// build the instances they need, each on its own device, with the system theme and app locale it runs in.
 /// </summary>
 /// <param name="PlatformVersion">The OS version, e.g., "26.2" for iOS, "15" for Android.</param>
-/// <param name="DeviceName">
-/// Names the fixture: unique within the suite, and the name of its screenshot folder. On iOS it is also the
+/// <param name="Name">
+/// Names the device config: unique within the suite, and the name of its screenshot folder. On iOS it is also the
 /// simulator's name.
 /// </param>
 /// <param name="IsLightTheme">When <c>true</c>, the system theme is forced to light before each journey.</param>
 /// <param name="AppLocale">
-/// The locale the framework launches the app in on this fixture: its language and region, such as ja-JP. The
-/// device's own locale is left alone. A culture with no region is rejected, because the date and number formats
-/// would then be left to each platform's defaults rather than fixed by the fixture.
+/// The locale the framework launches the app in on this device config's devices: its language and region, such as
+/// ja-JP. The device's own locale is left alone. A culture with no region is rejected, because the date and number
+/// formats would then be left to each platform's defaults rather than fixed by the device config.
 /// </param>
 /// <param name="AppIdentifier">Bundle ID (iOS) or package name (Android), e.g., "jp.beercats.beerbox".</param>
 /// <param name="AppBinaryPath">Absolute path to the .app bundle (iOS) or signed .apk (Android).</param>
-public abstract record PlatformConfig(
+public abstract record DeviceConfig(
 	string PlatformVersion,
-	string DeviceName,
+	string Name,
 	bool IsLightTheme,
 	CultureInfo AppLocale,
 	string AppIdentifier,
@@ -57,38 +57,34 @@ public abstract record PlatformConfig(
 	/// </summary>
 	internal const int WaitForIdleTimeoutMs = 100;
 
-	/// <summary>The mobile platform of this fixture.</summary>
+	/// <summary>The mobile platform of this device config.</summary>
 	public abstract TestPlatform Platform { get; }
 
 	/// <summary>The Appium automationName capability ("XCUITest" or "UiAutomator2").</summary>
 	public abstract string AutomationName { get; }
 
-	/// <summary>The locale the framework launches the app in on this fixture, such as ja-JP.</summary>
+	/// <summary>The locale the framework launches the app in on this device config's devices, such as ja-JP.</summary>
 	public CultureInfo AppLocale
 	{
 		get;
 		init => field = RequireRegion(value, nameof(AppLocale));
 	} = RequireRegion(AppLocale, nameof(AppLocale));
 
-	/// <summary>Names the devices this fixture runs on; two fixtures with the same key would share them.</summary>
-	internal virtual string DeviceKey => DeviceName;
-
 	/// <summary>
-	/// How many devices this fixture runs on at once. Each is a separate simulator or emulator
-	/// instance with its own Appium session, and the fixture's journeys are shared between them.
+	/// Names the devices this device config describes; two device configs with the same key would describe the same
+	/// devices.
 	/// </summary>
-	public int Instances
-	{
-		get;
-		init
-		{
-			ArgumentOutOfRangeException.ThrowIfLessThan(value, 1, nameof(Instances));
-			field = value;
-		}
-	} = 1;
+	internal virtual string DeviceKey => Name;
 
 	/// <summary>
-	/// How long any one wait for the app may take on this fixture before its step fails: an element
+	/// Whether the phone this device config describes folds. Only the journeys of a
+	/// <see cref="FoldableJourneyDefinition"/> run on the devices of such a device config, and the others run only on
+	/// phones that don't fold.
+	/// </summary>
+	public bool IsFoldable { get; init; }
+
+	/// <summary>
+	/// How long any one wait for the app may take on this device config's devices before its step fails: an element
 	/// or alert to appear, a launch to settle, the screen to match its baseline. A wait ends as soon
 	/// as it is satisfied, so only a failing step pays it.
 	/// </summary>
@@ -119,10 +115,10 @@ public abstract record PlatformConfig(
 	public abstract double MaxDiffPixelPercentage { get; init; }
 
 	/// <inheritdoc/>
-	public sealed override string ToString() => DeviceName;
+	public sealed override string ToString() => Name;
 
 	/// <summary>
-	/// Builds and starts an Appium driver bound to one of this fixture's devices. The framework
+	/// Builds and starts an Appium driver bound to one of this device config's devices. The framework
 	/// wraps the returned driver in a <see cref="TestDriver"/>; consumers do not call this directly.
 	/// </summary>
 	/// <param name="deviceId">The simulator UDID or emulator serial to open the session on.</param>
@@ -134,7 +130,7 @@ public abstract record PlatformConfig(
 			AutomationName = AutomationName,
 			PlatformName = Platform.ToString(),
 			PlatformVersion = PlatformVersion,
-			DeviceName = DeviceName,
+			DeviceName = Name,
 			App = ResolveAppBinaryPath(),
 		};
 
@@ -164,7 +160,7 @@ public abstract record PlatformConfig(
 	/// <param name="options">The session's capabilities.</param>
 	internal abstract AppiumDriver CreateDriver(Uri appiumServerUrl, AppiumOptions options);
 
-	// --- App lifecycle ---
+	#region App lifecycle
 
 	/// <summary>
 	/// Launches the app in <see cref="AppLocale"/>, handing it <see cref="IJourneyEnvironment.BackendUrl"/> under
@@ -182,7 +178,9 @@ public abstract record PlatformConfig(
 
 	internal abstract long QueryAppState(AppiumDriver driver);
 
-	// --- Driver capabilities / Appium scripting ---
+	#endregion App lifecycle
+
+	#region Driver capabilities / Appium scripting
 
 	internal abstract string DeviceIdCapabilityName { get; }
 
@@ -190,7 +188,9 @@ public abstract record PlatformConfig(
 
 	internal abstract void PressHomeButton(AppiumDriver driver);
 
-	// --- Host reachability ---
+	#endregion Driver capabilities / Appium scripting
+
+	#region Host reachability
 
 	/// <summary>
 	/// Makes a port on this machine reachable from the device at the same port number. Does nothing
@@ -206,26 +206,47 @@ public abstract record PlatformConfig(
 	/// <param name="port">The port number that was forwarded.</param>
 	public virtual void StopForwardingPort(string deviceId, int port) { }
 
-	// --- Device readiness ---
+	#endregion Host reachability
+
+	#region Device readiness
 
 	/// <summary>
-	/// Brings this fixture's <see cref="Instances"/> devices up, creating any that do not exist yet,
-	/// and names them. The automation server is then handed a device that is already up, so it
-	/// never starts one of its own.
+	/// Shuts down every device of this device config that is running, whoever started it, and waits until they have
+	/// gone.
 	/// </summary>
-	/// <param name="timeout">How long to wait for a started device to become addressable.</param>
-	/// <param name="reportRetry">Told why one of the devices is being started again, ready to print.</param>
-	/// <param name="log">The run's log, told how each device was brought up.</param>
+	/// <param name="timeout">How long to wait for them to go.</param>
+	/// <param name="log">The run's log, told which devices were shut down.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <returns>One device id per instance, in worker order.</returns>
-	/// <exception cref="InvalidOperationException">A device could not be found, created, or started.</exception>
+	/// <exception cref="InvalidOperationException">A device did not go within <paramref name="timeout"/>.</exception>
 	/// <exception cref="OperationCanceledException">The run was interrupted.</exception>
-	internal abstract IReadOnlyList<string> StartDevices(
+	internal abstract void StopRunningDevices(TimeSpan timeout, RunLog log, CancellationToken cancellationToken);
+
+	/// <summary>
+	/// Starts the device a worker of this device config runs on, creating it first if it does not exist, so that the
+	/// automation server is handed a device that is already up and never starts one of its own.
+	/// </summary>
+	/// <param name="worker">
+	/// The worker's 1-based index, which no other running worker of the device config holds.
+	/// </param>
+	/// <param name="timeout">How long to wait for the started device to become addressable.</param>
+	/// <param name="reportRetry">Told why the device is being started again, ready to print.</param>
+	/// <param name="log">The run's log, told how the device was brought up.</param>
+	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
+	/// <returns>The device's id.</returns>
+	/// <exception cref="InvalidOperationException">The device could not be found, created, or started.</exception>
+	/// <exception cref="OperationCanceledException">The run was interrupted.</exception>
+	internal abstract string StartDevice(
+		int worker,
 		TimeSpan timeout,
 		Action<string> reportRetry,
 		RunLog log,
 		CancellationToken cancellationToken
 	);
+
+	/// <summary>Shuts down a device <see cref="StartDevice"/> started, once nothing drives it any more.</summary>
+	/// <param name="deviceId">The device to shut down.</param>
+	/// <param name="log">The run's log, told when the device could not be shut down.</param>
+	internal abstract void StopDevice(string deviceId, RunLog log);
 
 	/// <summary>
 	/// Blocks until a device is far enough through boot that a session can be started against it,
@@ -297,7 +318,9 @@ public abstract record PlatformConfig(
 	/// </summary>
 	internal virtual bool CanRestartDevice => false;
 
-	// --- Keyboard / alerts ---
+	#endregion Device readiness
+
+	#region Keyboard / alerts
 
 	/// <summary>
 	/// Finishes typing the way a customer does, with the keyboard's confirm key, so the app sees the
@@ -317,7 +340,7 @@ public abstract record PlatformConfig(
 	/// <summary>
 	/// Answers the system permission prompt the app raises on its first launch after an install, if
 	/// one is showing. Must leave an alert the app itself raised alone: the first journey on a
-	/// fixture may start on one. Does nothing where the session grants permissions at install.
+	/// device may start on one. Does nothing where the session grants permissions at install.
 	/// </summary>
 	/// <param name="driver">The session to look for the prompt in.</param>
 	/// <returns>Whether a prompt was answered.</returns>
@@ -333,21 +356,35 @@ public abstract record PlatformConfig(
 	/// <returns>Whether one was showing.</returns>
 	internal virtual bool ClearNotRespondingDialog(AppiumDriver driver) => false;
 
-	// --- Crash logs / device logs ---
+	#endregion Keyboard / alerts
+
+	#region Crash logs / device logs
 
 	internal abstract string? ReadCrashLog(string deviceId);
 
 	internal virtual void ClearAppLogs(string deviceId) { }
 
-	// --- Screenshots / system UI ---
+	#endregion Crash logs / device logs
 
-	/// <summary>
-	/// Captures the whole screen from the device's side rather than through the Appium session, so
-	/// system UI such as a notification banner is in it.
-	/// </summary>
+	#region Screenshots / system UI
+
+	/// <summary>Captures the screen in use.</summary>
+	/// <param name="driver">The session on the device.</param>
 	/// <param name="deviceId">The device to capture.</param>
+	/// <param name="screen">
+	/// The screen the app is on, which picks the display to capture on a phone that folds and the half of it to
+	/// crop to on the split screen.
+	/// </param>
+	/// <param name="includesSystemUi">
+	/// Whether the capture has to show system UI drawn over the app, such as a notification banner.
+	/// </param>
 	/// <returns>The screen, in the device's own pixels.</returns>
-	internal abstract Image<Rgb24> CaptureDeviceScreen(string deviceId);
+	internal abstract Image<Rgb24> CaptureScreen(
+		AppiumDriver driver,
+		string deviceId,
+		FoldableScreen screen,
+		bool includesSystemUi
+	);
 
 	internal abstract int GetStatusBarHeight(AppiumDriver driver);
 
@@ -369,19 +406,49 @@ public abstract record PlatformConfig(
 	/// <returns>The regions, in screenshot pixels.</returns>
 	internal virtual Rectangle[] GetNotificationBannerMasks(double screenScale) => [];
 
-	// --- System state setup ---
+	#endregion Screenshots / system UI
+
+	#region System state setup
 
 	internal abstract void SetSystemTheme(string deviceId, bool isLightTheme);
 
 	internal abstract void SetSystemFontSize(string deviceId, SystemFontSize size);
 
+	/// <summary>Reads which screen of a phone that folds the app is on.</summary>
+	/// <param name="driver">The session on the device.</param>
+	/// <param name="deviceId">The device.</param>
+	internal abstract FoldableScreen ReadScreen(AppiumDriver driver, string deviceId);
+
+	/// <summary>
+	/// Moves the app on a phone that folds from one screen to another, and returns once the system has moved
+	/// it: folds or unfolds the phone, and puts the app on the left half of the inner screen beside the Settings
+	/// app or takes it off.
+	/// </summary>
+	/// <param name="driver">The session on the device.</param>
+	/// <param name="deviceId">The device.</param>
+	/// <param name="from">The screen the app is on.</param>
+	/// <param name="to">The screen to move the app to.</param>
+	internal abstract void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to);
+
 	internal virtual void OnBeforeTests(TestDriver driver, string deviceId) { }
 
-	// --- Dependency verification (called once at session start by DependencyChecker) ---
+	#endregion System state setup
+
+	#region Dependency verification
 
 	internal abstract void VerifyDependencies();
 
-	// --- Stale process cleanup (called once before the Appium server starts) ---
+	/// <summary>
+	/// Builds the tools this device config's devices need on the Mac, before any device of the run starts. Does nothing
+	/// for a device config whose devices need none.
+	/// </summary>
+	/// <param name="log">The run's log, told what was built.</param>
+	/// <exception cref="InvalidOperationException">A tool could not be built, which ends the run.</exception>
+	internal virtual void BuildHostTools(RunLog log) { }
+
+	#endregion Dependency verification
+
+	#region Stale process cleanup
 
 	/// <summary>
 	/// Kills helper processes an earlier run left behind, so this one starts against a clean machine.
@@ -389,7 +456,9 @@ public abstract record PlatformConfig(
 	/// </summary>
 	internal virtual void KillStaleHelperProcesses() { }
 
-	// --- adb server ---
+	#endregion Stale process cleanup
+
+	#region adb server
 
 	/// <summary>Starts the adb server if none is running. Does nothing on a platform without adb.</summary>
 	internal virtual void StartAdbServer() { }
@@ -404,6 +473,8 @@ public abstract record PlatformConfig(
 	/// <param name="log">The run's log, told when whether it was stopped cannot be told.</param>
 	/// <returns>Whether it was stopped; <c>false</c> when it was not identified, or when that cannot be told.</returns>
 	internal virtual bool HasAdbServerStoppedSince(int? pid, RunLog log) => false;
+
+	#endregion adb server
 
 	private static CultureInfo RequireRegion(CultureInfo locale, string paramName) =>
 		locale.IsNeutralCulture || locale.Name.Length == 0

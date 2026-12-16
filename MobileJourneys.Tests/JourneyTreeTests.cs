@@ -4,7 +4,7 @@ using NUnit.Framework;
 namespace MobileJourneys.Tests;
 
 /// <summary>
-/// Tests <see cref="JourneyTree.Flatten"/>: journey construction from childless nodes, step
+/// Tests <see cref="JourneyDefinition.Flatten"/>: journey construction from childless nodes, step
 /// concatenation along the root→leaf path, per-step container assignment, depth-based numbering,
 /// and construction-time validation of the tree shape.
 /// </summary>
@@ -23,7 +23,7 @@ public sealed class JourneyTreeTests
 	[Test]
 	public void ChildlessTreeFlattensToSingleJourneyNamedAfterRoot()
 	{
-		var tree = new JourneyTree(Env, [new TestExpectation("Initial")], [Step("Only")], [], null, "Solo");
+		var tree = new JourneyDefinition(Env, [new TestExpectation("Initial")], [Step("Only")], [], null, "Solo");
 
 		var journeys = tree.Flatten().ToList();
 
@@ -39,7 +39,7 @@ public sealed class JourneyTreeTests
 	[Test]
 	public void ChildlessNodesFlattenToJourneysWithConcatenatedSteps()
 	{
-		var tree = new JourneyTree(
+		var tree = new JourneyDefinition(
 			Env,
 			[new TestExpectation("Initial")],
 			[Step("RootStep")],
@@ -75,7 +75,7 @@ public sealed class JourneyTreeTests
 	[Test]
 	public void SharedStepsGetTheSameLocationInEveryJourney()
 	{
-		var tree = new JourneyTree(
+		var tree = new JourneyDefinition(
 			Env,
 			[new TestExpectation("Initial")],
 			[],
@@ -100,7 +100,7 @@ public sealed class JourneyTreeTests
 	public void InitialMaskElementsPropagateToEveryJourney()
 	{
 		string[] masks = ["Spinner"];
-		var tree = new JourneyTree(
+		var tree = new JourneyDefinition(
 			Env,
 			[new TestExpectation("Initial")],
 			[],
@@ -122,7 +122,7 @@ public sealed class JourneyTreeTests
 	[Test]
 	public void TreeRootMayHaveNoStepsBecauseItsInitialScreenshotIsTheTest()
 	{
-		var tree = new JourneyTree(Env, [new TestExpectation("Initial")], [], [], null, "EmptyOffers");
+		var tree = new JourneyDefinition(Env, [new TestExpectation("Initial")], [], [], null, "EmptyOffers");
 
 		_ = tree.Flatten().Single().ExpectedStepLocations().Should().ContainSingle();
 	}
@@ -143,7 +143,7 @@ public sealed class JourneyTreeTests
 	public void TreeChildrenWithDuplicateNamesThrow()
 	{
 		var ctor = () =>
-			_ = new JourneyTree(
+			_ = new JourneyDefinition(
 				Env,
 				[new TestExpectation("Initial")],
 				[],

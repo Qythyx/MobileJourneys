@@ -8,7 +8,7 @@ namespace MobileJourneys.Framework;
 /// </summary>
 internal sealed class JourneyFailureException(
 	string message,
-	JourneyDefinition journey,
+	Journey journey,
 	JourneyStep? step,
 	int stepNumber,
 	int totalSteps,
@@ -17,7 +17,7 @@ internal sealed class JourneyFailureException(
 ) : Exception(message, innerException)
 {
 	/// <summary>The journey that was running when the failure occurred.</summary>
-	public JourneyDefinition Journey { get; } = journey;
+	public Journey Journey { get; } = journey;
 
 	/// <summary>The step that was running, or <c>null</c> for the initial-expectations step.</summary>
 	public JourneyStep? Step { get; } = step;

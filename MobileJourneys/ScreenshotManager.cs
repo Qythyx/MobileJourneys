@@ -127,10 +127,10 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 
 	public void DeleteFailureArtifactsForStep(TestStep testStep) => storage.DeleteFailureArtifactsForStep(testStep);
 
-	public void DeleteAllFailureArtifacts(PlatformConfig config, JourneyDefinition journey) =>
+	public void DeleteAllFailureArtifacts(DeviceConfig config, Journey journey) =>
 		storage.DeleteAllFailureArtifacts(config, journey);
 
-	public bool HasFailureArtifacts(PlatformConfig config, JourneyDefinition journey) =>
+	public bool HasFailureArtifacts(DeviceConfig config, Journey journey) =>
 		storage.HasFailureArtifacts(config, journey);
 
 	public void WriteCrashLog(TestStep testStep, string content) => storage.WriteCrashLog(testStep, content);
@@ -150,7 +150,7 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 	/// <summary>Pixel-diffs an image against a baseline, excluding the given regions.</summary>
 	/// <param name="actual">The screenshot image at full device resolution.</param>
 	/// <param name="baseline">The baseline to compare against, of identical dimensions.</param>
-	/// <param name="testStep">Supplies the fixture's colour tolerance.</param>
+	/// <param name="testStep">Supplies the device config's colour tolerance.</param>
 	/// <param name="effectiveMasks">Regions to exclude, in the images' pixel coordinates.</param>
 	internal static ICompareResult CalcDiff(
 		Image<Rgb24> actual,

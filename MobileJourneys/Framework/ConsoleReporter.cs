@@ -10,7 +10,7 @@ namespace MobileJourneys.Framework;
 /// <param name="log">The run's log.</param>
 internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 {
-	/// <summary>Width the fixture tag is padded to, so journey names line up across fixtures.</summary>
+	/// <summary>Width the device config's tag is padded to, so journey names line up across device configs.</summary>
 	private const int TagWidth = 20;
 
 	/// <inheritdoc/>
@@ -43,13 +43,13 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 		lock (Gate)
 		{
 			AnsiConsole.MarkupLine(
-				$"{mark} {Markup.Escape(Tag(result.TestCase.Config.DeviceName))} {name} [dim]{seconds}s[/]"
+				$"{mark} {Markup.Escape(Tag(result.TestCase.Config.Name))} {name} [dim]{seconds}s[/]"
 			);
 		}
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureRetrying(PlatformConfig config, int worker, string reason)
+	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason)
 	{
 		lock (Gate)
 		{
@@ -58,16 +58,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureStartRetrying(PlatformConfig config, string reason)
-	{
-		lock (Gate)
-		{
-			AnsiConsole.MarkupLine($"[yellow]RETRY[/] {Markup.Escape($"{config} — {reason}")}");
-		}
-	}
-
-	/// <inheritdoc/>
-	protected override void ReportWorkerLost(PlatformConfig config, int worker, string reason)
+	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason)
 	{
 		lock (Gate)
 		{
@@ -76,7 +67,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureSkipped(PlatformConfig config, int journeyCount, string reason)
+	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
 	{
 		lock (Gate)
 		{
@@ -89,10 +80,10 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	private static string Tag(string label) => label.PadRight(TagWidth);
 
 	/// <summary>Names a worker the short way, for a step line's tag.</summary>
-	private static string StepLabel(PlatformConfig config, int worker) =>
-		config.Instances == 1 ? config.DeviceName : $"{config.DeviceName} #{worker}";
+	private static string StepLabel(DeviceConfig config, int worker) =>
+		config.Instances == 1 ? config.Name : $"{config.Name} #{worker}";
 
 	/// <summary>Names a worker the long way, for lines that stand on their own.</summary>
-	private static string WorkerLabel(PlatformConfig config, int worker) =>
+	private static string WorkerLabel(DeviceConfig config, int worker) =>
 		config.Instances == 1 ? config.ToString() : $"{config} worker {worker}";
 }

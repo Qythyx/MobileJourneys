@@ -9,52 +9,44 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void FrameworkConfigPreservesAllConstructorArguments()
 	{
-		var platform = TestFixtures.Ios;
-		var journey = new JourneyDefinition(
-			new TestJourneyEnvironment(),
-			[new TestExpectation()],
-			[],
-			[],
-			"TestJourney"
-		);
-		var config = new FrameworkConfig("Display", [platform], [journey]);
+		var deviceConfig = TestDeviceConfigs.Ios;
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "TestJourney");
+		var config = new FrameworkConfig("Display", [deviceConfig], [journey]);
 
 		_ = config.DisplayName.Should().Be("Display");
-		_ = config.PlatformConfigs.Should().ContainSingle().Which.Should().BeSameAs(platform);
+		_ = config.DeviceConfigs.Should().ContainSingle().Which.Should().BeSameAs(deviceConfig);
 		_ = config.Journeys.Should().ContainSingle().Which.Should().BeSameAs(journey);
 	}
 
 	[Test]
 	public void FrameworkConfigThrowsOnDuplicateJourneyNames()
 	{
-		var journeyA = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
-		var journeyB = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
+		var journeyA = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
+		var journeyB = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Dup");
 
-		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Ios], [journeyA, journeyB]);
+		var ctor = () => _ = new FrameworkConfig("D", [TestDeviceConfigs.Ios], [journeyA, journeyB]);
 
 		_ = ctor.Should().Throw<ArgumentException>().WithMessage("*unique*Dup*");
 	}
 
 	[Test]
-	public void FrameworkConfigThrowsOnFixturesSharingADeviceName()
+	public void FrameworkConfigThrowsOnDeviceConfigsSharingAName()
 	{
-		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
-		var otherAvd = TestFixtures.Android with { AvdName = "Another_AVD" };
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
+		var otherAvd = TestDeviceConfigs.Android with { AvdName = "Another_AVD" };
 
-		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Android, otherAvd], [journey]);
+		var ctor = () => _ = new FrameworkConfig("D", [TestDeviceConfigs.Android, otherAvd], [journey]);
 
-		_ = ctor.Should()
-			.Throw<ArgumentException>()
-			.WithMessage($"*device names must be unique*{otherAvd.DeviceName}*");
+		_ = ctor.Should().Throw<ArgumentException>().WithMessage($"*name of its own*{otherAvd.Name}*");
 	}
 
 	[Test]
-	public void FrameworkConfigThrowsOnAndroidFixturesSharingAnAvd()
+	public void FrameworkConfigThrowsOnAndroidDeviceConfigsSharingAnAvd()
 	{
-		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
-		var renamed = TestFixtures.Android with { DeviceName = "Another label", IsLightTheme = false };
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "J");
+		var renamed = TestDeviceConfigs.Android with { Name = "Another label", IsLightTheme = false };
 
-		var ctor = () => _ = new FrameworkConfig("D", [TestFixtures.Android, renamed], [journey]);
+		var ctor = () => _ = new FrameworkConfig("D", [TestDeviceConfigs.Android, renamed], [journey]);
 
 		_ = ctor.Should().Throw<ArgumentException>().WithMessage($"*devices of its own*{renamed.DeviceKey}*");
 	}
@@ -62,7 +54,7 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void FrameworkConfigOrdersJourneysLongestFirst()
 	{
-		static JourneyDefinition MakeJourney(string name, int steps) =>
+		static Journey MakeJourney(string name, int steps) =>
 			new(
 				new TestJourneyEnvironment(),
 				[new TestExpectation()],
@@ -73,7 +65,7 @@ public sealed class FrameworkConfigTests
 
 		var config = new FrameworkConfig(
 			"D",
-			[TestFixtures.Ios],
+			[TestDeviceConfigs.Ios],
 			[MakeJourney("short", 1), MakeJourney("long", 5), MakeJourney("mid", 3), MakeJourney("alsoMid", 3)]
 		);
 
@@ -83,27 +75,21 @@ public sealed class FrameworkConfigTests
 	[Test]
 	public void JourneyDefinitionThrowsWhenInitialExpectIsEmpty()
 	{
-		var ctor = () => _ = new JourneyDefinition(new TestJourneyEnvironment(), [], [], [], "j");
+		var ctor = () => _ = new Journey(new TestJourneyEnvironment(), [], [], [], "j");
 		_ = ctor.Should().Throw<ArgumentException>().WithParameterName("InitialExpect");
 	}
 
 	[Test]
 	public void JourneyDefinitionInitialNameDerivesFromFirstExpectationLabel()
 	{
-		var journey = new JourneyDefinition(
-			new TestJourneyEnvironment(),
-			[new TestExpectation("MyTarget")],
-			[],
-			[],
-			"j"
-		);
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation("MyTarget")], [], [], "j");
 		_ = journey.InitialName.Should().Be("TestExpectation MyTarget");
 	}
 
 	[Test]
 	public void JourneyDefinitionDefaultsInitialMaskElementsToNullWhenOmitted()
 	{
-		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], []);
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], []);
 		_ = journey.InitialMaskElements.Should().BeNull();
 	}
 
@@ -111,7 +97,7 @@ public sealed class FrameworkConfigTests
 	public void JourneyDefinitionPreservesInitialMaskElements()
 	{
 		string[] masks = ["Spinner", "Clock"];
-		var journey = new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], masks, "j");
+		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], masks, "j");
 		_ = journey.InitialMaskElements.Should().BeSameAs(masks);
 	}
 }

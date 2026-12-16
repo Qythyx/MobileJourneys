@@ -30,7 +30,7 @@ public enum RunMode
 /// the runner owns its own process, so the flags are read here rather than declared to a host.
 /// </summary>
 /// <param name="Mode">What to do.</param>
-/// <param name="Filters">Substrings a journey's <c>{PlatformConfig}.{JourneyName}</c> must all contain.</param>
+/// <param name="Filters">Substrings a journey's <c>{DeviceConfig}.{JourneyName}</c> must all contain.</param>
 /// <param name="JourneyNames">Journey names, matched whole and case-insensitively; a journey need only be one
 /// of them. Empty means every journey.</param>
 /// <param name="Rerun">Whether to restrict the run to journeys with failure artifacts on disk.</param>
@@ -163,7 +163,7 @@ public sealed record RunOptions(
 			  --run                 Run the selected journeys. Required — no other flag starts a run.
 			  --journey <name>...   Whole journey name, case-insensitive. Repeatable; a journey need
 			                        only match one of them.
-			  --filter <text>...    Case-insensitive substring match against '{PlatformConfig}.{JourneyName}'.
+			  --filter <text>...    Case-insensitive substring match against '{DeviceConfig}.{JourneyName}'.
 			                        Repeatable; every filter must match.
 			  --rerun               Restrict the run to journeys with failure artifacts on disk.
 			  --report-to <url>     POST run events to this URL instead of writing progress to the

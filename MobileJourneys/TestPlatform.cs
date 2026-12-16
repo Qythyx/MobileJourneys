@@ -1,6 +1,6 @@
 namespace MobileJourneys;
 
-/// <summary>The mobile platform a test fixture runs on.</summary>
+/// <summary>The mobile platform a device config describes.</summary>
 public enum TestPlatform
 {
 	/// <summary>Apple iOS simulator (XCUITest).</summary>

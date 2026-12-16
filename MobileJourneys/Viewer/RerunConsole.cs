@@ -10,13 +10,13 @@ namespace MobileJourneys.Viewer;
 /// on; the table is built here instead, from the same events the page is driven by.
 /// </summary>
 /// <remarks>
-/// There is no table until the run declares its fixture totals, which is a build away from the
+/// There is no table until the run declares its device config totals, which is a build away from the
 /// child starting. The child's output shows until then, and goes on showing for a rerun that never
 /// reported at all — one that failed to build. What the child writes while the table is up — its
 /// end-of-run summary: failure details, timings, verdict — is held and written once the table is
 /// down.
 /// </remarks>
-/// <param name="config">The suite, used to resolve the fixture an event names.</param>
+/// <param name="config">The suite, used to resolve the device config an event names.</param>
 internal sealed class RerunConsole(FrameworkConfig config)
 {
 	/// <summary>How long to let the live display finish its last redraw before writing under it.</summary>
@@ -28,7 +28,7 @@ internal sealed class RerunConsole(FrameworkConfig config)
 	/// <summary>Guards the two fields the display is started and awaited through.</summary>
 	private readonly Lock gate = new();
 
-	private FixtureStatusTable? table;
+	private DeviceConfigStatusTable? table;
 
 	private Task? display;
 
@@ -78,40 +78,40 @@ internal sealed class RerunConsole(FrameworkConfig config)
 			return;
 		}
 
-		FixtureStatusTable? current;
+		DeviceConfigStatusTable? current;
 		lock (gate)
 		{
 			current = table;
 		}
 
-		if (current is null || Fixture(root) is not { } fixture)
+		if (current is null || FindDeviceConfig(root) is not { } deviceConfig)
 		{
 			return;
 		}
 
 		switch (type)
 		{
-			case "fixture-ready":
-				current.Ready(fixture, Number(root, "worker"));
+			case "device-config-ready":
+				current.Ready(deviceConfig, Number(root, "worker"));
 				return;
-			case "fixture-retrying":
-				current.Retrying(fixture, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
+			case "device-config-retrying":
+				current.Retrying(deviceConfig, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
 				return;
-			case "fixture-start-retrying":
-				current.StartRetrying(fixture, Text(root, "reason") ?? string.Empty);
+			case "device-config-start-retrying":
+				current.StartRetrying(deviceConfig, Text(root, "reason") ?? string.Empty);
 				return;
 			case "journey-starting":
-				current.Preparing(fixture, Number(root, "worker"), Text(root, "journey") ?? string.Empty);
+				current.Preparing(deviceConfig, Number(root, "worker"), Text(root, "journey") ?? string.Empty);
 				return;
 			case "worker-lost":
-				current.Lost(fixture, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
+				current.Lost(deviceConfig, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
 				return;
-			case "fixture-skipped":
-				current.Abandoned(fixture, Text(root, "reason") ?? string.Empty);
+			case "device-config-skipped":
+				current.Abandoned(deviceConfig, Text(root, "reason") ?? string.Empty);
 				return;
 			case "step-completed":
 				current.Step(
-					fixture,
+					deviceConfig,
 					Number(root, "worker"),
 					Text(root, "journey") ?? string.Empty,
 					Number(root, "number"),
@@ -120,7 +120,7 @@ internal sealed class RerunConsole(FrameworkConfig config)
 				);
 				return;
 			case "journey-completed":
-				current.JourneyDone(fixture, root.TryGetProperty("passed", out var passed) && passed.GetBoolean());
+				current.JourneyDone(deviceConfig, root.TryGetProperty("passed", out var passed) && passed.GetBoolean());
 				return;
 			default:
 				return;
@@ -161,32 +161,30 @@ internal sealed class RerunConsole(FrameworkConfig config)
 
 	/// <summary>
 	/// Puts the table up, sized by the totals the run declares as it starts. Every later event needs
-	/// it, so a run whose fixtures all resolve to nothing leaves the child's output showing instead.
+	/// it, so a run whose device configs all resolve to nothing leaves the child's output showing instead.
 	/// </summary>
 	/// <param name="root">The <c>run-started</c> event.</param>
 	private void Start(JsonElement root)
 	{
 		// Without a terminal there is nothing to redraw into, and the child's own output — which keeps
 		// flowing while no table is up — is the better record anyway.
-		if (!SuiteRunner.IsInteractive || !root.TryGetProperty("fixtures", out var declared))
+		if (!SuiteRunner.IsInteractive || !root.TryGetProperty("deviceConfigs", out var declared))
 		{
 			return;
 		}
 
 		var seeded = declared
 			.EnumerateArray()
-			.Select(fixture =>
-				(Config: config.FindPlatform(Text(fixture, "config")), Total: Number(fixture, "journeys"))
-			)
-			.Where(fixture => fixture.Config is not null)
-			.Select(fixture => (fixture.Config!, fixture.Total))
+			.Select(entry => (Config: config.FindDeviceConfig(Text(entry, "config")), Total: Number(entry, "journeys")))
+			.Where(entry => entry.Config is not null)
+			.Select(entry => (entry.Config!, entry.Total))
 			.ToList();
 		if (seeded.Count == 0)
 		{
 			return;
 		}
 
-		var started = new FixtureStatusTable(seeded);
+		var started = new DeviceConfigStatusTable(seeded);
 		lock (gate)
 		{
 			table = started;
@@ -212,7 +210,7 @@ internal sealed class RerunConsole(FrameworkConfig config)
 	/// </remarks>
 	private static void WriteRaw(string text) => Console.WriteLine(text);
 
-	private PlatformConfig? Fixture(JsonElement root) => config.FindPlatform(Text(root, "config"));
+	private DeviceConfig? FindDeviceConfig(JsonElement root) => config.FindDeviceConfig(Text(root, "config"));
 
 	private static string? Text(JsonElement root, string name) =>
 		root.TryGetProperty(name, out var value) ? value.GetString() : null;

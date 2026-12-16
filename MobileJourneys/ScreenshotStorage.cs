@@ -11,7 +11,7 @@ namespace MobileJourneys;
 public abstract class ScreenshotStorage
 {
 	/// <summary>A stored file, identified by its container path and filename.</summary>
-	/// <param name="Container">'/'-separated container path relative to the platform folder.</param>
+	/// <param name="Container">'/'-separated container path relative to the device config's folder.</param>
 	/// <param name="FileName">Filename within the container.</param>
 	protected sealed record StoredFile(string Container, string FileName);
 
@@ -48,66 +48,66 @@ public abstract class ScreenshotStorage
 	/// <summary>Writes a step's failure text, for a failure that produced no screenshot to carry it.</summary>
 	internal abstract void WriteErrorText(TestStep testStep, string content);
 
-	/// <summary>Lists every stored file under the platform, recursively. Excludes dotfiles. Empty when the platform container is missing. The returned list is a snapshot — safe to mutate the storage during enumeration.</summary>
-	protected abstract IReadOnlyList<StoredFile> ListFiles(PlatformConfig config);
+	/// <summary>Lists every stored file under the device config, recursively. Excludes dotfiles. Empty when the device config's container is missing. The returned list is a snapshot — safe to mutate the storage during enumeration.</summary>
+	protected abstract IReadOnlyList<StoredFile> ListFiles(DeviceConfig config);
 
 	/// <summary>Returns <c>true</c> when any of the journey's containers holds a failure artifact attributed to it.</summary>
-	internal abstract bool HasFailureArtifacts(PlatformConfig config, JourneyDefinition journey);
+	internal abstract bool HasFailureArtifacts(DeviceConfig config, Journey journey);
 
 	/// <summary>Deletes every failure artifact one step's journey produced for it. No-op when the container is missing.</summary>
 	internal abstract void DeleteFailureArtifactsForStep(TestStep testStep);
 
 	/// <summary>Deletes every failure artifact attributed to the journey, leaving baselines intact. No-op when the journey's containers are missing.</summary>
-	internal abstract void DeleteAllFailureArtifacts(PlatformConfig config, JourneyDefinition journey);
+	internal abstract void DeleteAllFailureArtifacts(DeviceConfig config, Journey journey);
 
 	/// <summary>Deletes one stored file. No-op when missing.</summary>
-	protected abstract void DeleteFile(PlatformConfig config, StoredFile file);
+	protected abstract void DeleteFile(DeviceConfig config, StoredFile file);
 
-	/// <summary>Deletes containers left without any files, recursively. The platform container itself is kept.</summary>
-	protected abstract void DeleteEmptyContainers(PlatformConfig config);
+	/// <summary>Deletes containers left without any files, recursively. The device config's container itself is kept.</summary>
+	protected abstract void DeleteEmptyContainers(DeviceConfig config);
 
 	/// <summary>Returns a display string identifying a step's container (used in failure messages).</summary>
-	public virtual string GetReportPath(TestStep testStep) => $"{testStep.Config.DeviceName}/{testStep.Container}/";
+	public virtual string GetReportPath(TestStep testStep) => $"{testStep.Config.Name}/{testStep.Container}/";
 
 	/// <summary>Returns a display string identifying a single stored file (used in the extraneous-files report).</summary>
-	protected virtual string GetReportPath(PlatformConfig config, StoredFile file) =>
-		$"{config.DeviceName}/{file.Container}/{file.FileName}";
+	protected virtual string GetReportPath(DeviceConfig config, StoredFile file) =>
+		$"{config.Name}/{file.Container}/{file.FileName}";
 
 	/// <summary>
 	/// Finds stored files that no journey in <paramref name="config"/> references: baselines
 	/// without a matching step, and failure artifacts whose step or journey no longer exists.
 	/// </summary>
-	/// <param name="config">Framework configuration providing the platform and journey lists.</param>
+	/// <param name="config">Framework configuration providing the device config and journey lists.</param>
 	/// <param name="deleteExtraneous">When <c>true</c>, deletes the extraneous files and any
 	/// containers left empty after collecting them.</param>
 	/// <returns>Display paths suitable for the user-facing extraneous-files report.</returns>
 	internal List<string> FindExtraneous(FrameworkConfig config, bool deleteExtraneous)
 	{
 		var expected = new ExpectedScreenshots(config.Journeys);
-		var extraneous = new List<(PlatformConfig Platform, StoredFile File)>();
-		foreach (var platform in config.PlatformConfigs)
+		var extraneous = new List<(DeviceConfig DeviceConfig, StoredFile File)>();
+		foreach (var deviceConfig in config.DeviceConfigs)
 		{
 			extraneous.AddRange(
-				ListFiles(platform)
+				ListFiles(deviceConfig)
 					.Where(file => !expected.IsExpected(file.Container, file.FileName))
-					.Select(file => (platform, file))
+					.Select(file => (deviceConfig, file))
 			);
 		}
 
 		if (deleteExtraneous)
 		{
-			foreach (var (platform, file) in extraneous)
+			foreach (var (deviceConfig, file) in extraneous)
 			{
-				DeleteFile(platform, file);
+				DeleteFile(deviceConfig, file);
 			}
 
-			foreach (var platform in config.PlatformConfigs)
+			foreach (var deviceConfig in config.DeviceConfigs)
 			{
-				DeleteEmptyContainers(platform);
+				DeleteEmptyContainers(deviceConfig);
 			}
 		}
 
-		return [.. extraneous.Select(e => GetReportPath(e.Platform, e.File)).Order(StringComparer.Ordinal)];
+		return [.. extraneous.Select(e => GetReportPath(e.DeviceConfig, e.File)).Order(StringComparer.Ordinal)];
 	}
 
 	/// <summary>
@@ -116,9 +116,9 @@ public abstract class ScreenshotStorage
 	/// captured the same step, the capture of the journey first in ordinal name order becomes
 	/// the baseline. Captures of steps no journey runs are left alone.
 	/// </summary>
-	/// <param name="config">Platform fixture whose new captures to accept.</param>
+	/// <param name="config">The device config whose new captures to accept.</param>
 	/// <param name="expected">The steps the journeys run.</param>
-	internal void AcceptCapturesWithoutBaselines(PlatformConfig config, ExpectedScreenshots expected)
+	internal void AcceptCapturesWithoutBaselines(DeviceConfig config, ExpectedScreenshots expected)
 	{
 		var stepsWithoutBaselines = ListFiles(config)
 			.Select(file => (file.Container, Artifact: ArtifactNaming.ParseFailureArtifact(file.FileName)))
@@ -143,10 +143,10 @@ public abstract class ScreenshotStorage
 	/// <summary>
 	/// Locates every failure artifact attributed to the journey, so a reader can open the evidence.
 	/// </summary>
-	/// <param name="config">Platform fixture the journey ran on.</param>
+	/// <param name="config">The device config of the device the journey ran on.</param>
 	/// <param name="journey">The journey whose artifacts to find.</param>
 	/// <returns>Locations in whatever form this backend can be addressed by, sorted.</returns>
-	internal IReadOnlyList<string> FailureArtifactLocations(PlatformConfig config, JourneyDefinition journey) =>
+	internal IReadOnlyList<string> FailureArtifactLocations(DeviceConfig config, Journey journey) =>
 		[
 			.. ListFiles(config)
 				.Where(file => ArtifactNaming.IsFailureArtifactForJourney(file.FileName, journey.Name))
@@ -158,38 +158,38 @@ public abstract class ScreenshotStorage
 	/// Where a stored file can be found. Defaults to the same display path the reports use; a
 	/// backend a reader can open directly overrides it with something they can act on.
 	/// </summary>
-	/// <param name="config">Platform fixture the file belongs to.</param>
+	/// <param name="config">The device config the file belongs to.</param>
 	/// <param name="file">The stored file.</param>
 	/// <returns>The location string.</returns>
-	protected virtual string GetArtifactLocation(PlatformConfig config, StoredFile file) => GetReportPath(config, file);
+	protected virtual string GetArtifactLocation(DeviceConfig config, StoredFile file) => GetReportPath(config, file);
 
-	/// <summary>Lists every stored file under the platform as (container, filename) pairs — see <see cref="ListFiles"/>.</summary>
-	internal IReadOnlyList<(string Container, string FileName)> ListStoredFiles(PlatformConfig config) =>
+	/// <summary>Lists every stored file under the device config as (container, filename) pairs — see <see cref="ListFiles"/>.</summary>
+	internal IReadOnlyList<(string Container, string FileName)> ListStoredFiles(DeviceConfig config) =>
 		[.. ListFiles(config).Select(static f => (f.Container, f.FileName))];
 
 	/// <summary>Deletes one stored file identified by container path and filename. No-op when missing.</summary>
-	internal void DeleteStoredFile(PlatformConfig config, string container, string fileName) =>
+	internal void DeleteStoredFile(DeviceConfig config, string container, string fileName) =>
 		DeleteFile(config, new(container, fileName));
 
 	/// <summary>Deletes containers left without any files — see <see cref="DeleteEmptyContainers"/>.</summary>
-	internal void CleanupEmptyContainers(PlatformConfig config) => DeleteEmptyContainers(config);
+	internal void CleanupEmptyContainers(DeviceConfig config) => DeleteEmptyContainers(config);
 
 	/// <summary>Reads the raw bytes of one stored file, or <c>null</c> when it does not exist.</summary>
-	/// <param name="config">Platform fixture the file belongs to.</param>
-	/// <param name="container">'/'-separated container path relative to the platform folder.</param>
+	/// <param name="config">The device config the file belongs to.</param>
+	/// <param name="container">'/'-separated container path relative to the device config's folder.</param>
 	/// <param name="fileName">Filename within the container.</param>
-	internal abstract byte[]? ReadFile(PlatformConfig config, string container, string fileName);
+	internal abstract byte[]? ReadFile(DeviceConfig config, string container, string fileName);
 
 	/// <summary>
 	/// A token that changes whenever the file's contents change and is stable while they don't —
 	/// across checkouts and machines too, since the viewer's manifest is committed. Used to build
 	/// cache-busting image URLs for the viewer. Empty when the file is missing.
 	/// </summary>
-	/// <param name="config">Platform fixture the file belongs to.</param>
-	/// <param name="container">'/'-separated container path relative to the platform folder.</param>
+	/// <param name="config">The device config the file belongs to.</param>
+	/// <param name="container">'/'-separated container path relative to the device config's folder.</param>
 	/// <param name="fileName">Filename within the container.</param>
 	/// <returns>The SHA-256 of the file's contents in lowercase hex, or an empty string.</returns>
-	internal virtual string FileVersion(PlatformConfig config, string container, string fileName) =>
+	internal virtual string FileVersion(DeviceConfig config, string container, string fileName) =>
 		ReadFile(config, container, fileName) is { } bytes
 			? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes))
 			: string.Empty;

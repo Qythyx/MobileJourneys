@@ -13,15 +13,15 @@ namespace MobileJourneys.Tests;
 public sealed class DependencyCheckerTests
 {
 	[Test]
-	public void VerifyWithEmptyPlatformsStillChecksAppium()
+	public void VerifyWithNoDeviceConfigsStillChecksAppium()
 	{
-		// Even with no platforms, Appium is required to start the local server.
+		// Even with no device configs, Appium is required to start the local server.
 		// On a dev machine with appium installed this passes; otherwise it throws
-		// — verifying that "no platforms" doesn't disable the check.
+		// — verifying that "no device configs" doesn't disable the check.
 		var config = new FrameworkConfig(
 			DisplayName: "Test",
-			PlatformConfigs: [],
-			Journeys: [new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
+			DeviceConfigs: [],
+			Journeys: [new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
 		);
 
 		// Either succeeds (host has appium installed) or throws InvalidOperationException
@@ -37,7 +37,7 @@ public sealed class DependencyCheckerTests
 	}
 
 	[Test]
-	public void VerifyAndroidFixtureFailsWithHelpfulMessageWhenAndroidHomeUnset()
+	public void VerifyAndroidDeviceConfigFailsWithHelpfulMessageWhenAndroidHomeUnset()
 	{
 		// Save and clear ANDROID_HOME so the Android branch hits its missing-env-var error.
 		var saved = Environment.GetEnvironmentVariable("ANDROID_HOME");
@@ -46,8 +46,8 @@ public sealed class DependencyCheckerTests
 		{
 			var config = new FrameworkConfig(
 				DisplayName: "Test",
-				PlatformConfigs: [TestFixtures.Android],
-				Journeys: [new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
+				DeviceConfigs: [TestDeviceConfigs.Android],
+				Journeys: [new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
 			);
 
 			Action act = () => DependencyChecker.Verify(config);

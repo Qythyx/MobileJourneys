@@ -1,14 +1,14 @@
 namespace MobileJourneys.Framework;
 
 /// <summary>
-/// Reports a run into a <see cref="FixtureStatusTable"/> that redraws in place. Used when the
+/// Reports a run into a <see cref="DeviceConfigStatusTable"/> that redraws in place. Used when the
 /// command is run interactively.
 /// </summary>
-/// <param name="selected">Every journey this run intends to execute, which sets the per-fixture totals.</param>
+/// <param name="selected">Every journey this run intends to execute, which sets each device config's totals.</param>
 /// <param name="log">The run's log.</param>
 internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLog log) : RunReporter(log)
 {
-	private readonly FixtureStatusTable table = new(
+	private readonly DeviceConfigStatusTable table = new(
 		selected.GroupBy(static testCase => testCase.Config).Select(static group => (group.Key, group.Count()))
 	);
 
@@ -31,22 +31,26 @@ internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLo
 		table.JourneyDone(result.TestCase.Config, result.Passed);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureReady(PlatformConfig config, int worker) => table.Ready(config, worker);
+	protected override void ReportDeviceConfigReady(DeviceConfig config, int worker) => table.Ready(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureRetrying(PlatformConfig config, int worker, string reason) =>
+	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) =>
 		table.Retrying(config, worker, reason);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureStartRetrying(PlatformConfig config, string reason) =>
-		table.StartRetrying(config, reason);
+	protected override void ReportDeviceStarting(DeviceConfig config, int worker) =>
+		table.DeviceStarting(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportJourneyStarting(PlatformConfig config, int worker, string journeyName) =>
+	protected override void ReportWorkerFinished(DeviceConfig config, int worker) =>
+		table.WorkerFinished(config, worker);
+
+	/// <inheritdoc/>
+	protected override void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
 		table.Preparing(config, worker, journeyName);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerLost(PlatformConfig config, int worker, string reason) =>
+	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason) =>
 		table.Lost(config, worker, reason);
 
 	/// <inheritdoc/>
@@ -55,10 +59,10 @@ internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLo
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// The row carries the reason, and nothing is written to the console: fixtures are abandoned
+	/// The row carries the reason, and nothing is written to the console: a device config's journeys are abandoned
 	/// while the table is live now, and writing under a live display corrupts it.
 	/// </remarks>
-	protected override void ReportFixtureSkipped(PlatformConfig config, int journeyCount, string reason) =>
+	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
 		table.Abandoned(config, reason);
 
 	/// <inheritdoc/>

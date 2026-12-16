@@ -1,7 +1,7 @@
 namespace MobileJourneys.Actions;
 
 /// <summary>
-/// Switches the system theme to the opposite of the current test fixture's theme
+/// Switches the system theme to the opposite of the current device config's theme
 /// (light → dark or dark → light).
 /// </summary>
 public sealed record InvertSystemTheme() : JourneyAction

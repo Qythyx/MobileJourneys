@@ -5,7 +5,7 @@ namespace MobileJourneys.Viewer;
 
 /// <summary>
 /// Builds the screenshot viewer's data manifest: the expected node tree (containers and
-/// their steps), each journey's path through it, and — per platform — the baselines
+/// their steps), each journey's path through it, and — per device config — the baselines
 /// present on disk, parsed failure artifacts, and extraneous files. Emitted as a
 /// JavaScript assignment so the viewer page can load it with a plain script tag from
 /// both the review server and the static filesystem.
@@ -21,7 +21,7 @@ internal static class ViewerManifest
 	private static readonly ConcurrentDictionary<string, System.Drawing.Rectangle[]> StoredMasks = new();
 
 	/// <summary>Builds the manifest as a <c>window.MANIFEST = …;</c> JavaScript statement.</summary>
-	/// <param name="config">Framework configuration providing the journeys, platforms, and storage.</param>
+	/// <param name="config">Framework configuration providing the journeys, device configs, and storage.</param>
 	internal static string BuildJs(FrameworkConfig config)
 	{
 		var expected = new ExpectedScreenshots(config.Journeys);
@@ -74,11 +74,11 @@ internal static class ViewerManifest
 		var journeys = config.Journeys.ToDictionary(j => j.Name, j => j.Containers.ToList());
 
 		var files = new Dictionary<string, object>();
-		// Pixel dimensions of a representative baseline per platform, so the page can size every
+		// Pixel dimensions of a representative baseline per device config, so the page can size every
 		// screenshot thumbnail to one uniform box (the tallest device's aspect) — keeping node heights,
 		// and therefore the whole layout, identical across devices.
 		var dims = new Dictionary<string, object>();
-		foreach (var platform in config.PlatformConfigs)
+		foreach (var deviceConfig in config.DeviceConfigs)
 		{
 			var baselines = new List<string>();
 			var failures = new List<object>();
@@ -90,12 +90,12 @@ internal static class ViewerManifest
 			var versions = new Dictionary<string, string>(StringComparer.Ordinal);
 			// The repository commits manifest.js, so a fixed order keeps it from churning between writes.
 			var storedFiles = config
-				.Storage.ListStoredFiles(platform)
+				.Storage.ListStoredFiles(deviceConfig)
 				.OrderBy(f => f.Container, StringComparer.Ordinal)
 				.ThenBy(f => f.FileName, StringComparer.Ordinal);
 			foreach (var (container, fileName) in storedFiles)
 			{
-				versions[$"{container}/{fileName}"] = config.Storage.FileVersion(platform, container, fileName);
+				versions[$"{container}/{fileName}"] = config.Storage.FileVersion(deviceConfig, container, fileName);
 
 				if (!expected.IsExpected(container, fileName))
 				{
@@ -124,14 +124,14 @@ internal static class ViewerManifest
 							pixels = parsed.DiffPixelCount,
 							details = parsed.Kind switch
 							{
-								"fail" => ReadFailureDetails(config.Storage, platform, container, fileName),
-								"error" => ReadErrorText(config.Storage, platform, container, fileName),
+								"fail" => ReadFailureDetails(config.Storage, deviceConfig, container, fileName),
+								"error" => ReadErrorText(config.Storage, deviceConfig, container, fileName),
 								_ => string.Empty,
 							},
 							masks = parsed.Kind == "diff"
 								? ReadComparedMasks(
 									config.Storage,
-									new TestStep(platform, container, parsed.StepName, parsed.JourneyName)
+									new TestStep(deviceConfig, container, parsed.StepName, parsed.JourneyName)
 								)
 								: null,
 						}
@@ -139,7 +139,7 @@ internal static class ViewerManifest
 				}
 			}
 
-			files[platform.DeviceName] = new
+			files[deviceConfig.Name] = new
 			{
 				baselines,
 				failures,
@@ -149,17 +149,17 @@ internal static class ViewerManifest
 
 			if (
 				firstBaseline is { } fb
-				&& TryReadDimensions(config.Storage, platform, fb.Container, fb.File) is { } size
+				&& TryReadDimensions(config.Storage, deviceConfig, fb.Container, fb.File) is { } size
 			)
 			{
-				dims[platform.DeviceName] = new { w = size.Width, h = size.Height };
+				dims[deviceConfig.Name] = new { w = size.Width, h = size.Height };
 			}
 		}
 
 		var manifest = new
 		{
 			title = config.DisplayName,
-			configs = config.PlatformConfigs.Select(p => p.DeviceName).ToList(),
+			configs = config.DeviceConfigs.Select(p => p.Name).ToList(),
 			nodes,
 			journeys,
 			files,
@@ -198,17 +198,17 @@ internal static class ViewerManifest
 	/// Returns none if the file is missing, empty, or not a readable image.
 	/// </summary>
 	/// <param name="storage">Storage to read the screenshot from.</param>
-	/// <param name="platform">Platform fixture the screenshot belongs to.</param>
+	/// <param name="config">The device config the screenshot belongs to.</param>
 	/// <param name="container">Container path holding the screenshot.</param>
 	/// <param name="fileName">The screenshot's filename.</param>
 	private static System.Drawing.Rectangle[] ReadStoredMasks(
 		ScreenshotStorage storage,
-		PlatformConfig platform,
+		DeviceConfig config,
 		string container,
 		string fileName
 	)
 	{
-		var bytes = storage.ReadFile(platform, container, fileName);
+		var bytes = storage.ReadFile(config, container, fileName);
 		if (bytes is null or { Length: 0 })
 		{
 			return [];
@@ -228,16 +228,16 @@ internal static class ViewerManifest
 	/// Reads the failure text written beside a step that failed without producing a screenshot.
 	/// </summary>
 	/// <param name="storage">Storage to read the artifact from.</param>
-	/// <param name="platform">Platform fixture the artifact belongs to.</param>
+	/// <param name="config">The device config the artifact belongs to.</param>
 	/// <param name="container">Container path holding the artifact.</param>
 	/// <param name="fileName">The error text's filename.</param>
 	private static string ReadErrorText(
 		ScreenshotStorage storage,
-		PlatformConfig platform,
+		DeviceConfig config,
 		string container,
 		string fileName
 	) =>
-		storage.ReadFile(platform, container, fileName) is { } bytes
+		storage.ReadFile(config, container, fileName) is { } bytes
 			? System.Text.Encoding.UTF8.GetString(bytes)
 			: string.Empty;
 
@@ -247,17 +247,17 @@ internal static class ViewerManifest
 	/// and for the zero-byte marker written on a size mismatch.
 	/// </summary>
 	/// <param name="storage">Storage to read the artifact from.</param>
-	/// <param name="platform">Platform fixture the artifact belongs to.</param>
+	/// <param name="config">The device config the artifact belongs to.</param>
 	/// <param name="container">Container path holding the artifact.</param>
 	/// <param name="fileName">The FAIL screenshot's filename.</param>
 	private static string ReadFailureDetails(
 		ScreenshotStorage storage,
-		PlatformConfig platform,
+		DeviceConfig config,
 		string container,
 		string fileName
 	)
 	{
-		var bytes = storage.ReadFile(platform, container, fileName);
+		var bytes = storage.ReadFile(config, container, fileName);
 		if (bytes is null or { Length: 0 })
 		{
 			return string.Empty;
@@ -279,17 +279,17 @@ internal static class ViewerManifest
 	/// <c>null</c> if the file is missing, empty, or not a readable image.
 	/// </summary>
 	/// <param name="storage">Storage to read the screenshot from.</param>
-	/// <param name="platform">Platform fixture the screenshot belongs to.</param>
+	/// <param name="config">The device config the screenshot belongs to.</param>
 	/// <param name="container">Container path holding the screenshot.</param>
 	/// <param name="fileName">The screenshot's filename.</param>
 	private static (int Width, int Height)? TryReadDimensions(
 		ScreenshotStorage storage,
-		PlatformConfig platform,
+		DeviceConfig config,
 		string container,
 		string fileName
 	)
 	{
-		var bytes = storage.ReadFile(platform, container, fileName);
+		var bytes = storage.ReadFile(config, container, fileName);
 		if (bytes is null or { Length: 0 })
 		{
 			return null;

@@ -2,11 +2,11 @@ using System.Globalization;
 
 namespace MobileJourneys.Tests;
 
-/// <summary>Platform fixtures for tests whose subject does not depend on the fixture's details.</summary>
-internal static class TestFixtures
+/// <summary>Device configs for tests whose subject does not depend on the device config's details.</summary>
+internal static class TestDeviceConfigs
 {
-	/// <summary>An Android fixture on one device, light theme.</summary>
-	public static readonly AndroidPlatformConfig Android = new(
+	/// <summary>An Android device config on one device, light theme.</summary>
+	public static readonly AndroidDeviceConfig Android = new(
 		"15",
 		"Pixel",
 		"avd",
@@ -21,8 +21,8 @@ internal static class TestFixtures
 		0.005
 	);
 
-	/// <summary>An iOS fixture on one device, light theme.</summary>
-	public static readonly IosPlatformConfig Ios = new(
+	/// <summary>An iOS device config on one device, light theme.</summary>
+	public static readonly IosDeviceConfig Ios = new(
 		"26.2",
 		"iPhone",
 		IsLightTheme: true,

@@ -8,7 +8,7 @@ namespace MobileJourneys.Tests;
 /// temp directory. Mirrors the surface that <see cref="InMemoryScreenshotStorage"/>
 /// is asserted against, so the two implementations stay behaviorally aligned. Where
 /// the on-disk filename layout matters (e.g., for `--list-extraneous` output), this
-/// fixture also verifies the produced filenames directly.
+/// test class also verifies the produced filenames directly.
 /// </summary>
 [TestFixture]
 public sealed class FilesystemScreenshotStorageTests
@@ -33,12 +33,11 @@ public sealed class FilesystemScreenshotStorageTests
 		}
 	}
 
-	private static TestStep K(string journey, string step) => new(TestFixtures.Ios, journey, step, journey);
+	private static TestStep K(string journey, string step) => new(TestDeviceConfigs.Ios, journey, step, journey);
 
-	private static JourneyDefinition J(string name) =>
-		new(new TestJourneyEnvironment(), [new TestExpectation()], [], [], name);
+	private static Journey J(string name) => new(new TestJourneyEnvironment(), [new TestExpectation()], [], [], name);
 
-	private string JourneyPath(string journeyName) => Path.Combine(_tempRoot, TestFixtures.Ios.DeviceName, journeyName);
+	private string JourneyPath(string journeyName) => Path.Combine(_tempRoot, TestDeviceConfigs.Ios.Name, journeyName);
 
 	private string FilePath(string journeyName, string fileName) => Path.Combine(JourneyPath(journeyName), fileName);
 
@@ -57,9 +56,9 @@ public sealed class FilesystemScreenshotStorageTests
 	[Test]
 	public void WriteBaselineNestsContainerPathSegments()
 	{
-		_storage.WriteBaseline(new(TestFixtures.Ios, "Home/Menu", "02 Step", "About"), [0]);
+		_storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Home/Menu", "02 Step", "About"), [0]);
 
-		_ = File.Exists(Path.Combine(_tempRoot, TestFixtures.Ios.DeviceName, "Home", "Menu", "02 Step.png"))
+		_ = File.Exists(Path.Combine(_tempRoot, TestDeviceConfigs.Ios.Name, "Home", "Menu", "02 Step.png"))
 			.Should()
 			.BeTrue();
 	}
@@ -101,7 +100,7 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteNewScreenshot(K("Journey", "01 Step"), [0]);
 
-		_ = _storage.HasFailureArtifacts(TestFixtures.Ios, J("Journey")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Journey")).Should().BeTrue();
 	}
 
 	[Test]
@@ -109,7 +108,7 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [0]);
 
-		_ = _storage.HasFailureArtifacts(TestFixtures.Ios, J("Journey")).Should().BeFalse();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Journey")).Should().BeFalse();
 	}
 
 	[Test]
@@ -132,14 +131,14 @@ public sealed class FilesystemScreenshotStorageTests
 	[Test]
 	public void DeleteFailureArtifactsForStepLeavesOtherJourneysArtifactsInSharedContainer()
 	{
-		var aboutStep = new TestStep(TestFixtures.Ios, "Home/Menu", "02 Step", "About");
-		var contactStep = new TestStep(TestFixtures.Ios, "Home/Menu", "02 Step", "ContactUs");
+		var aboutStep = new TestStep(TestDeviceConfigs.Ios, "Home/Menu", "02 Step", "About");
+		var contactStep = new TestStep(TestDeviceConfigs.Ios, "Home/Menu", "02 Step", "ContactUs");
 		_storage.WriteNewScreenshot(aboutStep, [0]);
 		_storage.WriteNewScreenshot(contactStep, [0]);
 
 		_storage.DeleteFailureArtifactsForStep(aboutStep);
 
-		var sharedDir = Path.Combine(_tempRoot, TestFixtures.Ios.DeviceName, "Home", "Menu");
+		var sharedDir = Path.Combine(_tempRoot, TestDeviceConfigs.Ios.Name, "Home", "Menu");
 		_ = File.Exists(Path.Combine(sharedDir, "02 Step [About].new.png")).Should().BeFalse();
 		_ = File.Exists(Path.Combine(sharedDir, "02 Step [ContactUs].new.png")).Should().BeTrue();
 	}
@@ -151,7 +150,7 @@ public sealed class FilesystemScreenshotStorageTests
 		_storage.WriteNewScreenshot(K("Journey", "01 Step"), [0]);
 		_storage.WriteCrashLog(K("Journey", "01 Step"), "boom");
 
-		_storage.DeleteAllFailureArtifacts(TestFixtures.Ios, J("Journey"));
+		_storage.DeleteAllFailureArtifacts(TestDeviceConfigs.Ios, J("Journey"));
 
 		_ = File.Exists(FilePath("Journey", "01 Step.png")).Should().BeTrue();
 		_ = File.Exists(FilePath("Journey", "01 Step [Journey].new.png")).Should().BeFalse();
@@ -169,23 +168,23 @@ public sealed class FilesystemScreenshotStorageTests
 	public void FileVersionIsUnchangedWhenAFileIsRewrittenWithTheSameBytes()
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
-		var before = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png");
+		var before = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png");
 
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
 		File.SetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"), DateTime.UtcNow.AddDays(1));
 
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().Be(before);
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().Be(before);
 	}
 
 	[Test]
 	public void FileVersionChangesWhenAFileIsRewrittenWithDifferentBytesOfTheSameLength()
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
-		var before = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png");
+		var before = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png");
 
 		_storage.WriteBaseline(K("Journey", "01 Step"), [3, 2, 1]);
 
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().NotBe(before);
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().NotBe(before);
 	}
 
 	[Test]
@@ -193,12 +192,12 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
 		var modified = File.GetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"));
-		var before = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png");
+		var before = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png");
 
 		_storage.WriteBaseline(K("Journey", "01 Step"), [3, 2, 1]);
 		File.SetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"), modified);
 
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().NotBe(before);
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().NotBe(before);
 	}
 
 	[Test]
@@ -206,11 +205,11 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
 		File.SetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"), DateTime.UtcNow.AddHours(-1));
-		var before = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png");
+		var before = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png");
 
 		_storage.WriteBaseline(K("Journey", "01 Step"), [3, 2, 1]);
 
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().NotBe(before);
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().NotBe(before);
 	}
 
 	[Test]
@@ -219,17 +218,17 @@ public sealed class FilesystemScreenshotStorageTests
 		var modified = DateTime.UtcNow.AddHours(-1);
 		_storage.WriteBaseline(K("Journey", "01 Step"), [1, 2, 3]);
 		File.SetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"), modified);
-		var before = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png");
+		var before = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png");
 
 		_storage.WriteBaseline(K("Journey", "01 Step"), [3, 2, 1]);
 		File.SetLastWriteTimeUtc(FilePath("Journey", "01 Step.png"), modified);
 
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().Be(before);
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().Be(before);
 	}
 
 	[Test]
 	public void FileVersionIsEmptyWhenTheFileIsMissing() =>
-		_ = _storage.FileVersion(TestFixtures.Ios, "Journey", "01 Step.png").Should().BeEmpty();
+		_ = _storage.FileVersion(TestDeviceConfigs.Ios, "Journey", "01 Step.png").Should().BeEmpty();
 
 	[Test]
 	public void DefaultRootsUnderTestAssemblyProjectRootPath()

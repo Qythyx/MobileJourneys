@@ -22,14 +22,15 @@ public enum WaitKind
 }
 
 /// <summary>
-/// Measures how long one fixture spends waiting on its devices: every lookup's round trip, and
+/// Measures how long the run spends waiting on one device config's devices: every lookup's round trip, and
 /// every wait for the app to reach a state, against the budget each wait had. A wait that runs out
 /// its budget is counted apart from the rest, so the longest wait that succeeded shows how close
-/// the fixture came to the budget rather than the budget itself.
+/// the waits came to the budget rather than the budget itself.
 /// </summary>
-/// <remarks>Shared by the fixture's workers, so every member may be called from several threads at once.</remarks>
+/// <remarks>Shared by the device config's workers, so every member may be called from several threads at
+/// once.</remarks>
 /// <param name="waitBudget">How long any one wait may take.</param>
-public sealed class FixtureTimings(TimeSpan waitBudget)
+public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 {
 	private readonly Lock gate = new();
 
@@ -82,11 +83,13 @@ public sealed class FixtureTimings(TimeSpan waitBudget)
 		}
 	}
 
-	/// <summary>Stops the clock on the fixture's wall time, once its last worker has finished.</summary>
+	/// <summary>
+	/// Stops the clock on the wall time of the device config's part of the run, once its last worker has finished.
+	/// </summary>
 	public void Finish() => stopwatch.Stop();
 
 	/// <summary>Takes stock of what has been recorded so far.</summary>
-	/// <returns>The fixture's figures.</returns>
+	/// <returns>The figures for the device config.</returns>
 	public Summary Summarize()
 	{
 		lock (gate)
@@ -116,7 +119,7 @@ public sealed class FixtureTimings(TimeSpan waitBudget)
 		return sorted[(sorted.Count - 1) / 2];
 	}
 
-	/// <summary>A fixture's figures at one moment.</summary>
+	/// <summary>The figures for a device config at one moment.</summary>
 	/// <param name="Lookups">How many round trips were made.</param>
 	/// <param name="LookupMedian">The typical round trip.</param>
 	/// <param name="LookupMax">The slowest round trip.</param>
@@ -125,7 +128,9 @@ public sealed class FixtureTimings(TimeSpan waitBudget)
 	/// <param name="WaitMax">The longest wait that succeeded.</param>
 	/// <param name="LongestWaitKind">What the longest wait was for.</param>
 	/// <param name="WaitsTimedOut">How many waits ran out their budget.</param>
-	/// <param name="Elapsed">The fixture's wall time, from its devices starting to its last worker finishing.</param>
+	/// <param name="Elapsed">
+	/// The wall time of the device config's part of the run, from its devices starting to its last worker finishing.
+	/// </param>
 	public sealed record Summary(
 		int Lookups,
 		TimeSpan LookupMedian,

@@ -12,21 +12,23 @@ using Rectangle = System.Drawing.Rectangle;
 namespace MobileJourneys;
 
 /// <summary>
-/// iOS simulator fixture (XCUITest).
+/// A device config for an iOS simulator (XCUITest).
 /// </summary>
 /// <param name="PlatformVersion">The iOS version, e.g., "26.2".</param>
-/// <param name="DeviceName">The simulator's name as xcrun lists it (e.g., "iPhone 16 Pro"); unique within the suite.</param>
+/// <param name="Name">The simulator's name as xcrun lists it (e.g., "iPhone 16 Pro"); unique within the suite.</param>
 /// <param name="IsLightTheme">When <c>true</c>, the system theme is forced to light before each journey.</param>
-/// <param name="AppLocale">The locale the framework launches the app in on this fixture, such as ja-JP.</param>
+/// <param name="AppLocale">
+/// The locale the framework launches the app in on this device config's devices, such as ja-JP.
+/// </param>
 /// <param name="AppIdentifier">Bundle ID (e.g., "jp.beercats.beerbox").</param>
 /// <param name="AppBinaryPath">Absolute path to the .app bundle.</param>
 /// <param name="NotificationBannerTop">Where a notification banner's top edge sits on this device, in screenshot pixels.</param>
 /// <param name="NotificationBannerBottom">Where a notification banner's bottom edge sits on this device, in screenshot pixels.</param>
 /// <param name="ColorTolerance">Permitted per-pixel color delta (sum of R, G, B deltas) when comparing against baselines.</param>
 /// <param name="MaxDiffPixelPercentage">Percentage of pixels permitted to exceed <paramref name="ColorTolerance"/> before the step fails.</param>
-public sealed record IosPlatformConfig(
+public sealed record IosDeviceConfig(
 	string PlatformVersion,
-	string DeviceName,
+	string Name,
 	bool IsLightTheme,
 	CultureInfo AppLocale,
 	string AppIdentifier,
@@ -35,7 +37,7 @@ public sealed record IosPlatformConfig(
 	int NotificationBannerBottom,
 	int ColorTolerance,
 	double MaxDiffPixelPercentage
-) : PlatformConfig(PlatformVersion, DeviceName, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
+) : DeviceConfig(PlatformVersion, Name, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
 {
 	/// <inheritdoc/>
 	public override TestPlatform Platform => TestPlatform.iOS;
@@ -86,7 +88,7 @@ public sealed record IosPlatformConfig(
 		options.AddAdditionalAppiumOption("appium:maxTypingFrequency", 10);
 	}
 
-	/// <summary>The launch arguments that start the app in <see cref="PlatformConfig.AppLocale"/>; they last for one process.</summary>
+	/// <summary>The launch arguments that start the app in <see cref="DeviceConfig.AppLocale"/>; they last for one process.</summary>
 	internal string[] LaunchArguments =>
 		["-AppleLanguages", $"({AppLocale.Name})", "-AppleLocale", AppLocale.Name.Replace('-', '_')];
 
@@ -235,8 +237,26 @@ public sealed record IosPlatformConfig(
 		return string.IsNullOrWhiteSpace(content) ? null : content.Trim();
 	}
 
-	internal override Image<Rgb24> CaptureDeviceScreen(string deviceId)
+	/// <inheritdoc/>
+	internal override Image<Rgb24> CaptureScreen(
+		AppiumDriver driver,
+		string deviceId,
+		FoldableScreen screen,
+		bool includesSystemUi
+	) =>
+		// The session's capture leaves system UI out, and on a simulator that folds it shows only the outer
+		// display, which is dark while the inner one is in use; everything else goes through the session, which
+		// is several times faster.
+		throw new NotImplementedException();
+
+	/// <summary>Captures the screen in use through <c>simctl</c>, with any system UI drawn over the app.</summary>
+	/// <param name="deviceId">The simulator.</param>
+	/// <param name="screen">The screen the app is on.</param>
+	/// <returns>The screen.</returns>
+	private static Image<Rgb24> CaptureThroughSimctl(string deviceId, FoldableScreen screen)
 	{
+		// On a simulator that folds, the display in use is named, since simctl refuses to capture a simulator with
+		// two displays without being told which.
 		var path = Path.Combine(Path.GetTempPath(), $"device_screenshot_{Guid.NewGuid():N}.png");
 		try
 		{
@@ -248,6 +268,22 @@ public sealed record IosPlatformConfig(
 			File.Delete(path);
 		}
 	}
+
+	/// <inheritdoc/>
+	internal override FoldableScreen ReadScreen(AppiumDriver driver, string deviceId) =>
+		throw new NotImplementedException();
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Enters Split View through the home screen, and leaves it by folding the phone, since Split View offers
+	/// no other way out.
+	/// </remarks>
+	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to) =>
+		throw new NotImplementedException();
+
+	/// <inheritdoc/>
+	/// <remarks>Builds the fold helper when the device config's simulator folds.</remarks>
+	internal override void BuildHostTools(RunLog log) => throw new NotImplementedException();
 
 	internal override int GetStatusBarHeight(AppiumDriver driver) =>
 		driver.GetDict("mobile: deviceScreenInfo").GetDict("statusBarSize").GetInt("height");
@@ -265,7 +301,7 @@ public sealed record IosPlatformConfig(
 		DependencyChecker.RequireBinary(
 			"xcrun",
 			"--version",
-			"Install Xcode from the App Store, with the iOS simulator runtime your fixtures use (Xcode → Settings → Components)."
+			"Install Xcode from the App Store, with the iOS simulator runtime your device configs use (Xcode → Settings → Components)."
 		);
 
 	/// <summary>One runtime's simulators as <c>simctl list devices -j</c> reports them.</summary>
@@ -278,18 +314,29 @@ public sealed record IosPlatformConfig(
 	/// <param name="DeviceTypeId">Its device type identifier, e.g. <c>com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro</c>.</param>
 	internal sealed record Simulator(string Udid, string DeviceTypeId);
 
-	/// <summary>Names the simulator a fixture's extra worker runs on.</summary>
-	/// <param name="deviceName">The fixture's base simulator name.</param>
+	/// <summary>Names the simulator a device config's extra worker runs on.</summary>
+	/// <param name="simulatorName">The device config's base simulator name.</param>
 	/// <param name="worker">The worker's 1-based index; 2 or more.</param>
-	internal static string WorkerSimulatorName(string deviceName, int worker) => $"{deviceName} · worker {worker}";
+	internal static string WorkerSimulatorName(string simulatorName, int worker) =>
+		$"{simulatorName} · worker {worker}";
 
 	/// <summary>
-	/// Reads the runtime matching <paramref name="platformVersion"/> out of <c>simctl list devices -j</c>.
+	/// Reads the runtime of <paramref name="platformVersion"/> that holds a simulator named
+	/// <paramref name="simulatorName"/> out of <c>simctl list devices -j</c>. One version can have several runtimes,
+	/// such as one for a single device model beside the general one.
 	/// </summary>
 	/// <param name="simctlJson">The command's output.</param>
 	/// <param name="platformVersion">The iOS version, e.g. <c>26.2</c>.</param>
-	/// <returns>The runtime and its available simulators, or <c>null</c> when no runtime matches.</returns>
-	internal static SimulatorRuntime? ParseSimulatorRuntime(string simctlJson, string platformVersion)
+	/// <param name="simulatorName">The device config's simulator name.</param>
+	/// <returns>
+	/// The runtime and its available simulators: the one holding a simulator named <paramref name="simulatorName"/>,
+	/// or else any runtime of the version, or <c>null</c> when no runtime has the version.
+	/// </returns>
+	internal static SimulatorRuntime? ParseSimulatorRuntime(
+		string simctlJson,
+		string platformVersion,
+		string simulatorName
+	)
 	{
 		using var document = JsonDocument.Parse(simctlJson);
 		var suffix = $".iOS-{platformVersion.Replace('.', '-')}";
@@ -317,11 +364,17 @@ public sealed record IosPlatformConfig(
 	}
 
 	/// <inheritdoc/>
+	internal override void StopRunningDevices(TimeSpan timeout, RunLog log, CancellationToken cancellationToken) =>
+		throw new NotImplementedException();
+
+	/// <inheritdoc/>
 	/// <remarks>
-	/// Booting is left to the automation server, which boots a shutdown simulator it is given the
-	/// UDID of. Only the simulators' existence is ensured here.
+	/// Worker 1 runs on the device config's simulator, and each other worker on a copy named by
+	/// <see cref="WorkerSimulatorName"/>, kept between runs. Booting is left to the automation server, which boots
+	/// a shutdown simulator it is given the UDID of.
 	/// </remarks>
-	internal override IReadOnlyList<string> StartDevices(
+	internal override string StartDevice(
+		int worker,
 		TimeSpan timeout,
 		Action<string> reportRetry,
 		RunLog log,
@@ -337,15 +390,15 @@ public sealed record IosPlatformConfig(
 		var runtime =
 			ParseSimulatorRuntime(listing.Output, PlatformVersion)
 			?? throw new InvalidOperationException($"No iOS {PlatformVersion} runtime is installed.");
-		if (!runtime.ByName.TryGetValue(DeviceName, out var baseDevice))
+		if (!runtime.ByName.TryGetValue(Name, out var baseDevice))
 		{
-			throw new InvalidOperationException($"No simulator named '{DeviceName}' exists on iOS {PlatformVersion}.");
+			throw new InvalidOperationException($"No simulator named '{Name}' exists on iOS {PlatformVersion}.");
 		}
 
 		var udids = new List<string>(Instances) { baseDevice.Udid };
 		for (var worker = 2; worker <= Instances; worker++)
 		{
-			var name = WorkerSimulatorName(DeviceName, worker);
+			var name = WorkerSimulatorName(Name, worker);
 			if (runtime.ByName.TryGetValue(name, out var existing))
 			{
 				udids.Add(existing.Udid);
@@ -360,6 +413,9 @@ public sealed record IosPlatformConfig(
 
 		return udids;
 	}
+
+	/// <inheritdoc/>
+	internal override void StopDevice(string deviceId, RunLog log) => throw new NotImplementedException();
 
 	private static string CreateSimulator(string name, string deviceTypeId, string runtimeId)
 	{

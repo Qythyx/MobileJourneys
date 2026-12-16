@@ -4,41 +4,40 @@ using Spectre.Console;
 namespace MobileJourneys.Framework;
 
 /// <summary>
-/// A table that redraws in place: one row per platform fixture, showing how many of its journeys are
+/// A table that redraws in place: one row per device config, showing how many of its journeys are
 /// done, still to come, and failed, plus the step each of its workers is on right now. Owns the
 /// wording and colouring of a row's current-activity cell as well as the layout, so both of its
 /// drivers — <see cref="LiveStatusReporter"/> for a run in this process, and the review server for
 /// the events a rerun posts back — render the same table.
 /// </summary>
-/// <param name="fixtures">Each fixture the run will use, and how many journeys it will run.</param>
-internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int Total)> fixtures)
+/// <param name="configs">Each device config the run will use, and how many journeys will run on its devices.</param>
+internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, int Total)> configs)
 {
 	private const int RefreshIntervalMs = 150;
 
 	/// <summary>Narrowest the current-step column is allowed to get on a cramped terminal.</summary>
 	private const int MinCurrentWidth = 20;
 
-	/// <summary>What a fixture's row shows once it has no journeys left to run, as markup.</summary>
+	/// <summary>What a device config's row shows once it has no journeys left to run, as markup.</summary>
 	private const string Finished = "[green]all journeys completed[/]";
 
 	/// <summary>The count columns, which are never wider than their headers.</summary>
 	private static readonly string[] CountHeaders = ["Total", "Done", "Left", "Fail"];
 
-	/// <summary>Guards the rows against the fixture threads, and the server's request threads.</summary>
+	/// <summary>Guards the rows against the threads the devices run on, and the server's request threads.</summary>
 	private readonly Lock gate = new();
 
-	private readonly Dictionary<PlatformConfig, FixtureProgress> rows = fixtures.ToDictionary(
-		static fixture => fixture.Config,
-		static fixture => new FixtureProgress(fixture.Config.DeviceName, fixture.Total, fixture.Config.Instances)
+	private readonly Dictionary<DeviceConfig, DeviceConfigProgress> rows = configs.ToDictionary(
+		static entry => entry.Config,
+		static entry => new DeviceConfigProgress(entry.Config.Name, entry.Total)
 	);
 
 	private bool stopping;
 
-	/// <summary>One row of the table: a fixture's totals and what each of its workers is doing.</summary>
-	/// <param name="name">The fixture's label.</param>
+	/// <summary>One row of the table: a device config's totals and what each of its workers is doing.</summary>
+	/// <param name="name">The device config's label.</param>
 	/// <param name="total">How many journeys it will run.</param>
-	/// <param name="workers">How many devices it runs on.</param>
-	private sealed class FixtureProgress(string name, int total, int workers)
+	private sealed class DeviceConfigProgress(string name, int total)
 	{
 		public string Name { get; } = name;
 
@@ -49,17 +48,14 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		public int Failed { get; set; }
 
 		/// <summary>
-		/// What each worker is doing, by index, as markup. Every worker starts as its device coming
-		/// up, since that is the first thing the table shows rather than something that finished
-		/// before it appeared.
+		/// What each worker is doing, by index, as markup: every worker whose device is running, and every one that
+		/// was lost.
 		/// </summary>
-		public Dictionary<int, string> Current { get; } =
-			Enumerable
-				.Range(1, workers)
-				.ToDictionary(static worker => worker, static _ => AsPhase("starting the device…"));
+		public Dictionary<int, string> Current { get; } = [];
 
 		/// <summary>
-		/// Markup that stands in for every worker's line once the fixture as a whole has an outcome.
+		/// Markup that stands in for every worker's line once the device config's part of the run as a whole has an
+		/// outcome.
 		/// </summary>
 		public string? Outcome { get; set; }
 
@@ -110,9 +106,9 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 			.ConfigureAwait(false);
 
 	/// <summary>Shows a worker's device as up, with the app being made ready on it.</summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
-	public void Ready(PlatformConfig config, int worker) =>
+	public void Ready(DeviceConfig config, int worker) =>
 		SetCurrent(config, worker, AsPhase("device up — preparing it…"));
 
 	/// <summary>
@@ -121,45 +117,41 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 	/// reports nothing until it finishes, so without this the row would hold the step it last
 	/// finished — or nothing at all, on the first journey — for as long as the preparation takes.
 	/// </summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="journeyName">The journey being prepared.</param>
-	public void Preparing(PlatformConfig config, int worker, string journeyName) =>
+	public void Preparing(DeviceConfig config, int worker, string journeyName) =>
 		SetCurrent(config, worker, $"{AsName(journeyName)} {AsPhase("— launching the app…")}");
 
-	/// <summary>Shows every worker of a fixture as waiting on a device that is being started again.</summary>
-	/// <param name="config">The fixture.</param>
-	/// <param name="reason">Why the device is started again.</param>
-	public void StartRetrying(PlatformConfig config, string reason)
-	{
-		lock (gate)
-		{
-			if (rows.TryGetValue(config, out var row))
-			{
-				foreach (var worker in row.Current.Keys.ToList())
-				{
-					row.Current[worker] = AsRetrying(reason);
-				}
-			}
-		}
-	}
+	/// <summary>Adds a line for a new worker of a device config, showing its device starting.</summary>
+	/// <param name="config">The device config the worker belongs to.</param>
+	/// <param name="worker">The worker's 1-based index.</param>
+	public void DeviceStarting(DeviceConfig config, int worker) => throw new NotImplementedException();
+
+	/// <summary>
+	/// Removes the line of a worker that found no journeys left. A row left with no lines while its journeys are still
+	/// to run shows as waiting for a device.
+	/// </summary>
+	/// <param name="config">The device config the worker belonged to.</param>
+	/// <param name="worker">The worker's 1-based index.</param>
+	public void WorkerFinished(DeviceConfig config, int worker) => throw new NotImplementedException();
 
 	/// <summary>Shows a worker as trying its session again.</summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why the previous attempt failed.</param>
-	public void Retrying(PlatformConfig config, int worker, string reason) =>
-		SetCurrent(config, worker, AsRetrying(reason));
+	public void Retrying(DeviceConfig config, int worker, string reason) =>
+		SetCurrent(config, worker, AsProblem($"retrying — {reason}"));
 
 	/// <summary>Shows the step a worker has just finished.</summary>
-	/// <param name="config">The fixture the step ran on.</param>
+	/// <param name="config">The device config of the device the step ran on.</param>
 	/// <param name="worker">The worker that ran it, 1-based.</param>
 	/// <param name="journeyName">The journey the step belongs to.</param>
 	/// <param name="stepNumber">The step's 1-based position.</param>
 	/// <param name="totalSteps">How many steps the journey has.</param>
 	/// <param name="stepName">The step's bare name.</param>
 	public void Step(
-		PlatformConfig config,
+		DeviceConfig config,
 		int worker,
 		string journeyName,
 		int stepNumber,
@@ -168,15 +160,15 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 	) => SetCurrent(config, worker, $"{AsName(journeyName)} [dim]{stepNumber}/{totalSteps}[/] {AsName(stepName)}");
 
 	/// <summary>Shows a worker as gone for the rest of the run, its line kept so the others do not move.</summary>
-	/// <param name="config">The fixture the worker belonged to.</param>
+	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone.</param>
-	public void Lost(PlatformConfig config, int worker, string reason) =>
+	public void Lost(DeviceConfig config, int worker, string reason) =>
 		SetCurrent(config, worker, AsProblem($"lost — {reason}"));
 
 	/// <summary>The current-activity cell's markup as the table renders it, one line per worker.</summary>
-	/// <param name="config">The fixture whose cell to read.</param>
-	internal string CurrentCell(PlatformConfig config)
+	/// <param name="config">The device config whose cell to read.</param>
+	internal string CurrentCell(DeviceConfig config)
 	{
 		lock (gate)
 		{
@@ -184,10 +176,10 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		}
 	}
 
-	/// <summary>Counts a finished journey against its fixture's totals.</summary>
-	/// <param name="config">The fixture the journey ran on.</param>
+	/// <summary>Counts a finished journey against its device config's totals.</summary>
+	/// <param name="config">The device config of the device the journey ran on.</param>
 	/// <param name="passed">Whether it passed.</param>
-	public void JourneyDone(PlatformConfig config, bool passed)
+	public void JourneyDone(DeviceConfig config, bool passed)
 	{
 		lock (gate)
 		{
@@ -200,7 +192,7 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 				}
 
 				// Left alone between journeys, where the step it last finished is the truest answer to
-				// what the fixture is doing.
+				// what its devices are doing.
 				if (row.Done == row.Total)
 				{
 					row.Outcome = Finished;
@@ -209,10 +201,10 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		}
 	}
 
-	/// <summary>Shows a fixture as abandoned, its remaining journeys never to run.</summary>
-	/// <param name="config">The fixture that was abandoned.</param>
+	/// <summary>Shows a device config's remaining journeys as abandoned, never to run.</summary>
+	/// <param name="config">The device config whose journeys were abandoned.</param>
 	/// <param name="reason">Why it could not run.</param>
-	public void Abandoned(PlatformConfig config, string reason)
+	public void Abandoned(DeviceConfig config, string reason)
 	{
 		lock (gate)
 		{
@@ -233,7 +225,7 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		}
 	}
 
-	private void SetCurrent(PlatformConfig config, int worker, string text)
+	private void SetCurrent(DeviceConfig config, int worker, string text)
 	{
 		lock (gate)
 		{
@@ -264,7 +256,7 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 	private Table BuildTable()
 	{
 		var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey);
-		_ = table.AddColumn(new TableColumn("Fixture").NoWrap());
+		_ = table.AddColumn(new TableColumn("Device config").NoWrap());
 		foreach (var header in CountHeaders)
 		{
 			_ = table.AddColumn(new TableColumn(header).RightAligned().NoWrap());
@@ -304,8 +296,6 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 
 	private static string AsProblem(string text) => $"[yellow]{Markup.Escape(text)}[/]";
 
-	private static string AsRetrying(string reason) => AsProblem($"retrying — {reason}");
-
 	/// <summary>
 	/// How much of the console the current-step column gets: everything the other columns do not need.
 	/// </summary>
@@ -323,7 +313,7 @@ internal sealed class FixtureStatusTable(IEnumerable<(PlatformConfig Config, int
 		// A border between each pair of columns plus the two outer edges, and a space either side of
 		// all six columns.
 		const int Furniture = 7 + (2 * 6);
-		var widest = Math.Max("Fixture".Length, rows.Values.Max(static row => row.Name.Length));
+		var widest = Math.Max("Device config".Length, rows.Values.Max(static row => row.Name.Length));
 		var counts = CountHeaders.Sum(static header => header.Length);
 		return Math.Max(MinCurrentWidth, AnsiConsole.Profile.Width - Furniture - widest - counts);
 	}

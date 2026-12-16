@@ -14,7 +14,7 @@ namespace MobileJourneys.Framework;
 /// listener sees — which matters because the first event declares the totals the rest count against.
 /// </remarks>
 /// <param name="url">Where to POST each event.</param>
-/// <param name="selected">Every journey this run intends to execute, which sets the per-fixture totals.</param>
+/// <param name="selected">Every journey this run intends to execute, which sets each device config's totals.</param>
 /// <param name="log">The run's log.</param>
 internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, RunLog log) : RunReporter(log)
 {
@@ -34,11 +34,11 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 			{
 				type = "run-started",
 				log = Log.FilePath,
-				fixtures = selected
+				deviceConfigs = selected
 					.GroupBy(testCase => testCase.Config)
 					.Select(group => new
 					{
-						config = group.Key.DeviceName,
+						config = group.Key.Name,
 						journeys = group.Count(),
 						steps = group.Sum(testCase => testCase.Journey.ExpectedStepLocations().Count()),
 					}),
@@ -48,70 +48,67 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureReady(PlatformConfig config, int worker) =>
+	protected override void ReportDeviceConfigReady(DeviceConfig config, int worker) =>
 		Post(
 			new
 			{
-				type = "fixture-ready",
-				config = config.DeviceName,
+				type = "device-config-ready",
+				config = config.Name,
 				worker,
 			}
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureRetrying(PlatformConfig config, int worker, string reason) =>
+	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) =>
 		Post(
 			new
 			{
-				type = "fixture-retrying",
-				config = config.DeviceName,
+				type = "device-config-retrying",
+				config = config.Name,
 				worker,
 				reason,
 			}
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureStartRetrying(PlatformConfig config, string reason) =>
-		Post(
-			new
-			{
-				type = "fixture-start-retrying",
-				config = config.DeviceName,
-				reason,
-			}
-		);
+	protected override void ReportDeviceStarting(DeviceConfig config, int worker) =>
+		throw new NotImplementedException();
 
 	/// <inheritdoc/>
-	protected override void ReportJourneyStarting(PlatformConfig config, int worker, string journeyName) =>
+	protected override void ReportWorkerFinished(DeviceConfig config, int worker) =>
+		throw new NotImplementedException();
+
+	/// <inheritdoc/>
+	protected override void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
 		Post(
 			new
 			{
 				type = "journey-starting",
-				config = config.DeviceName,
+				config = config.Name,
 				worker,
 				journey = journeyName,
 			}
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerLost(PlatformConfig config, int worker, string reason) =>
+	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason) =>
 		Post(
 			new
 			{
 				type = "worker-lost",
-				config = config.DeviceName,
+				config = config.Name,
 				worker,
 				reason,
 			}
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportFixtureSkipped(PlatformConfig config, int journeyCount, string reason) =>
+	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
 		Post(
 			new
 			{
-				type = "fixture-skipped",
-				config = config.DeviceName,
+				type = "device-config-skipped",
+				config = config.Name,
 				journeys = journeyCount,
 				reason,
 			}
@@ -131,7 +128,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 			new
 			{
 				type = "step-completed",
-				config = step.Config.DeviceName,
+				config = step.Config.Name,
 				worker,
 				container = step.Container,
 				step = step.StepName,
@@ -150,7 +147,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 			new
 			{
 				type = "journey-completed",
-				config = result.TestCase.Config.DeviceName,
+				config = result.TestCase.Config.Name,
 				journey = result.TestCase.Journey.Name,
 				passed = result.Passed,
 				seconds = result.Duration.TotalSeconds,

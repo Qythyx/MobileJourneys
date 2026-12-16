@@ -4,7 +4,7 @@ namespace MobileJourneys.Framework;
 
 /// <summary>
 /// Writes a run's timeline to a file: one entry per event, stamped with the time and with the run,
-/// fixture or worker it concerns, its lines after the first indented under it.
+/// device config or worker it concerns, its lines after the first indented under it.
 /// </summary>
 /// <remarks>
 /// Entries may be written from several threads at once; each is written whole under one lock, so
@@ -39,17 +39,19 @@ internal sealed class RunLog(TextWriter writer, string filePath, TimeProvider cl
 	/// <param name="text">What happened; lines after the first are indented under it.</param>
 	public void Write(string text) => WriteEntry("run", text);
 
-	/// <summary>Writes something that happened to a fixture, or to one of its devices when no worker is known.</summary>
-	/// <param name="fixture">The fixture.</param>
+	/// <summary>
+	/// Writes something that happened in a device config's part of the run, or to one of its devices when no worker is
+	/// known.
+	/// </summary>
+	/// <param name="config">The device config.</param>
 	/// <param name="text">What happened; lines after the first are indented under it.</param>
-	public void Write(PlatformConfig fixture, string text) => WriteEntry(fixture.DeviceName, text);
+	public void Write(DeviceConfig config, string text) => WriteEntry(config.Name, text);
 
-	/// <summary>Writes something that happened to one of a fixture's workers.</summary>
-	/// <param name="fixture">The fixture the worker belongs to.</param>
+	/// <summary>Writes something that happened to one of a device config's workers.</summary>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="text">What happened; lines after the first are indented under it.</param>
-	public void Write(PlatformConfig fixture, int worker, string text) =>
-		WriteEntry($"{fixture.DeviceName} #{worker}", text);
+	public void Write(DeviceConfig config, int worker, string text) => WriteEntry($"{config.Name} #{worker}", text);
 
 	/// <inheritdoc/>
 	public void Dispose()

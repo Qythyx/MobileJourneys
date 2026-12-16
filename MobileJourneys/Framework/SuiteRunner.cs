@@ -11,7 +11,7 @@ namespace MobileJourneys.Framework;
 /// <summary>
 /// Runs a suite from a plain console entry point. The consumer's <c>Program.Main</c> builds a
 /// <see cref="FrameworkConfig"/> and hands it here; everything else — argument parsing, journey
-/// selection, the Appium server, the fixture fan-out, and the exit code — is owned by this class.
+/// selection, the Appium server, the fan-out across device configs, and the exit code — is owned by this class.
 /// </summary>
 public static class SuiteRunner
 {
@@ -23,9 +23,9 @@ public static class SuiteRunner
 	private const string MissingAssembliesMarker = "No assemblies found";
 
 	/// <summary>
-	/// How many times to try opening a fixture's Appium session before abandoning it. A further
-	/// attempt costs a wait for the device, and at most one of them a device restart besides;
-	/// abandoning the fixture costs every journey selected for it.
+	/// How many times to try opening an Appium session on a device config's device before abandoning its journeys. A
+	/// further attempt costs a wait for the device, and at most one of them a device restart besides;
+	/// abandoning them costs every journey selected for the device config.
 	/// </summary>
 	private const int SessionStartAttempts = 3;
 
@@ -38,8 +38,8 @@ public static class SuiteRunner
 		+ ".NET MAUI extension or a tool that runs an adb of a different version from the one in ANDROID_HOME.";
 
 	/// <summary>
-	/// How many sessions a fixture may lose mid-run before it is abandoned. Sessions die
-	/// independently of each other, so a fixture needing several is one whose device is unwell, and
+	/// How many sessions a device config's devices may lose mid-run before its journeys are abandoned. Sessions die
+	/// independently of each other, so devices needing several are unwell, and
 	/// carrying on there reports the device's condition as failing journeys.
 	/// </summary>
 	private const int SessionRecoveryAttempts = 3;
@@ -52,14 +52,14 @@ public static class SuiteRunner
 	private const int NotRespondingRetries = 3;
 
 	/// <summary>
-	/// How long to give a device for each stage of <see cref="PlatformConfig.WaitUntilDeviceIsReady"/>
+	/// How long to give a device for each stage of <see cref="DeviceConfig.WaitUntilDeviceIsReady"/>
 	/// before retrying its session. The wait returns as soon as the device is ready, so only a
-	/// fixture already in trouble pays for a generous one.
+	/// device already in trouble pays for a generous one.
 	/// </summary>
 	private static readonly TimeSpan DeviceReadyTimeout = TimeSpan.FromMinutes(3);
 
 	/// <summary>Runs whatever the command line asked for.</summary>
-	/// <param name="config">The suite's journeys, fixtures, and storage.</param>
+	/// <param name="config">The suite's journeys, device configs, and storage.</param>
 	/// <param name="args">The arguments as passed to <c>Main</c>.</param>
 	/// <returns>The process exit code.</returns>
 	public static async Task<int> RunAsync(FrameworkConfig config, string[] args)
@@ -154,7 +154,7 @@ public static class SuiteRunner
 		var manager = new ScreenshotManager(config.Storage);
 		var all =
 			(IReadOnlyList<TestCase>)
-				[.. config.PlatformConfigs.SelectMany(c => config.Journeys.Select(j => new TestCase(c, j)))];
+				[.. config.DeviceConfigs.SelectMany(c => config.Journeys.Select(j => new TestCase(c, j)))];
 		var selected = all.Where(tc =>
 				(
 					options.JourneyNames.Count == 0
@@ -214,7 +214,7 @@ public static class SuiteRunner
 	}
 
 	/// <summary>
-	/// Starts the Appium server, brings every selected fixture up and runs its journeys, then
+	/// Starts the Appium server, starts devices for every selected device config and runs their journeys, then
 	/// summarises the run and, when the console is interactive and the run was not interrupted, opens
 	/// the failure browser.
 	/// </summary>
@@ -240,9 +240,9 @@ public static class SuiteRunner
 			: new ConsoleReporter(log);
 
 		// Before the server starts, so the sweep cannot reach the helpers this run is about to spawn.
-		foreach (var platformConfig in config.PlatformConfigs.DistinctBy(p => p.Platform))
+		foreach (var deviceConfig in config.DeviceConfigs.DistinctBy(p => p.Platform))
 		{
-			platformConfig.KillStaleHelperProcesses();
+			deviceConfig.KillStaleHelperProcesses();
 		}
 
 		using var appiumService = new AppiumServiceBuilder()
@@ -281,7 +281,14 @@ public static class SuiteRunner
 		try
 		{
 			appiumService.Start();
-			await RunFixturesAsync(config, selected, appiumService.ServiceUrl, reporter, manager, cancellation.Token)
+			await RunDeviceConfigsAsync(
+					config,
+					selected,
+					appiumService.ServiceUrl,
+					reporter,
+					manager,
+					cancellation.Token
+				)
 				.ConfigureAwait(false);
 		}
 		finally
@@ -302,8 +309,10 @@ public static class SuiteRunner
 	}
 
 	/// <summary>
-	/// Brings every selected fixture up and runs its journeys, the fixtures side by side, reporting a
-	/// fault that cuts the run short rather than throwing it.
+	/// Shuts down the selected device configs' running devices, then runs their journeys, starting a device for the
+	/// device config that needs one most whenever fewer than <see cref="FrameworkConfig.DeviceLimit"/> are running (see
+	/// <see cref="DeviceAllocator.TryAllocate"/>), and reports a fault that cuts the run short rather than
+	/// throwing it.
 	/// </summary>
 	/// <param name="config">The suite.</param>
 	/// <param name="selected">The journeys to run.</param>
@@ -311,8 +320,8 @@ public static class SuiteRunner
 	/// <param name="reporter">Told everything that happens.</param>
 	/// <param name="manager">Screenshot storage the drivers write through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <returns>A task completing when every fixture has finished.</returns>
-	private static async Task RunFixturesAsync(
+	/// <returns>A task completing when every device config's part of the run has finished.</returns>
+	private static async Task RunDeviceConfigsAsync(
 		FrameworkConfig config,
 		List<TestCase> selected,
 		Uri appiumServerUrl,
@@ -321,8 +330,8 @@ public static class SuiteRunner
 		CancellationToken cancellationToken
 	)
 	{
-		// Each fixture brings its own device up and then runs on it, all inside the reporter's display
-		// — so the table is on screen from the first moment, showing devices starting rather than
+		// Each device config's part of the run brings its own devices up and then runs on them, all inside the
+		// reporter's display — so the table is on screen from the first moment, showing devices starting rather than
 		// leaving the reader watching a spinner until the slowest one is ready.
 		Exception? faultBeforeInterruption = null;
 		try
@@ -337,7 +346,7 @@ public static class SuiteRunner
 								{
 									try
 									{
-										StartAndRunFixture(
+										StartAndRunDeviceConfig(
 											group.Key,
 											[.. group],
 											config.Backend,
@@ -360,8 +369,8 @@ public static class SuiteRunner
 				)
 				.ConfigureAwait(false);
 		}
-		// A fixture still bringing its devices up stops by throwing, and its journeys go unreported. A
-		// fault from before the interruption is still reported: the rest of the run is what hid it.
+		// While a device config's devices are still starting, its part of the run stops by throwing, and its journeys
+		// go unreported. A fault from before the interruption is still reported: the rest of the run is what hid it.
 		catch (Exception) when (cancellationToken.IsCancellationRequested && faultBeforeInterruption is null) { }
 		catch (Exception ex)
 		{
@@ -371,15 +380,15 @@ public static class SuiteRunner
 
 	/// <summary>
 	/// Writes what the run is about to do to its log: the suite and framework version, what was
-	/// selected and how, where the Appium server's own log is, and each fixture's app binary with when
+	/// selected and how, where the Appium server's own log is, and each device config's app binary with when
 	/// it was last written.
 	/// </summary>
 	/// <param name="log">The run's log.</param>
 	/// <param name="config">The suite.</param>
 	/// <param name="options">What the command line or menu asked for.</param>
 	/// <param name="selected">How many journeys were selected.</param>
-	/// <param name="total">How many journeys exist across all fixtures.</param>
-	/// <param name="fixtures">The fixtures the selected journeys run on.</param>
+	/// <param name="total">How many journeys exist across all device configs.</param>
+	/// <param name="deviceConfigs">The device configs the selected journeys run on.</param>
 	/// <param name="appiumLogPath">Where the Appium server writes its log.</param>
 	private static void LogRunStart(
 		RunLog log,
@@ -387,7 +396,7 @@ public static class SuiteRunner
 		RunOptions options,
 		int selected,
 		int total,
-		IEnumerable<PlatformConfig> fixtures,
+		IEnumerable<DeviceConfig> deviceConfigs,
 		string appiumLogPath
 	)
 	{
@@ -402,20 +411,20 @@ public static class SuiteRunner
 				+ (options.Rerun ? ", only those that failed last time" : string.Empty)
 		);
 		log.Write($"the Appium server's log: {appiumLogPath}");
-		foreach (var fixture in fixtures)
+		foreach (var deviceConfig in deviceConfigs)
 		{
 			log.Write(
-				fixture,
-				LastWriteTimeOf(fixture.AppBinaryPath) is { } written
-					? $"app {fixture.AppBinaryPath}, last written {written.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}"
-					: $"app {fixture.AppBinaryPath}, which does not exist"
+				deviceConfig,
+				LastWriteTimeOf(deviceConfig.AppBinaryPath) is { } written
+					? $"app {deviceConfig.AppBinaryPath}, last written {written.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)}"
+					: $"app {deviceConfig.AppBinaryPath}, which does not exist"
 			);
 		}
 	}
 
-	/// <summary>One of a fixture's devices and the worker index it reports under.</summary>
-	/// <param name="Config">The platform fixture.</param>
-	/// <param name="Index">The worker's 1-based index within the fixture.</param>
+	/// <summary>One of a device config's devices and the worker index it reports under.</summary>
+	/// <param name="Config">The device config.</param>
+	/// <param name="Index">The worker's 1-based index within the device config.</param>
 	/// <param name="DeviceId">The simulator UDID or emulator serial it runs on.</param>
 	/// <param name="BackendSetup">
 	/// How the suite builds a backend for each of the worker's sessions, and the name the app reads its
@@ -424,47 +433,46 @@ public static class SuiteRunner
 	/// <param name="PrepareDevice">
 	/// The suite's own preparation of the device for each of the worker's sessions, or <c>null</c> for none.
 	/// </param>
-	/// <param name="Timings">The fixture's timing record, which every session on the worker writes to.</param>
+	/// <param name="Timings">The device config's timing record, which every session on the worker writes to.</param>
 	/// <param name="AppiumServerUrl">The address of the Appium server the worker's sessions open on.</param>
 	private sealed record Worker(
-		PlatformConfig Config,
+		DeviceConfig Config,
 		int Index,
 		string DeviceId,
 		FrameworkConfig.BackendSetup? BackendSetup,
 		Action<TestDriver>? PrepareDevice,
-		FixtureTimings Timings,
+		DeviceConfigTimings Timings,
 		Uri AppiumServerUrl
 	);
 
 	/// <summary>
-	/// Brings one fixture's devices up and runs its journeys across them, each device a worker
-	/// pulling the next journey from a shared queue. Abandons the fixture, rather than the run, when
-	/// no device can host the suite.
+	/// Starts a device for a new worker of a device config, runs the device config's waiting journeys on it until none
+	/// are left or the worker is lost, and shuts the device down, however the worker ends. A device that cannot be
+	/// started loses the worker.
 	/// </summary>
-	/// <param name="config">The platform fixture to bring up.</param>
-	/// <param name="cases">The journeys selected for it.</param>
+	/// <param name="configRun">The part of the run that uses the worker's device config.</param>
+	/// <param name="worker">The worker's 1-based index, from <see cref="DeviceAllocator.TryAllocate"/>.</param>
 	/// <param name="backendSetup">The suite's backend, or <c>null</c> for an app that needs none.</param>
 	/// <param name="prepareDevice">The suite's own preparation of each session's device, or <c>null</c> for none.</param>
-	/// <param name="waitBudget">How long any one wait for the app may take before its step fails.</param>
 	/// <param name="appiumServerUrl">The address of the run's Appium server.</param>
-	/// <param name="reporter">Told what each worker is doing, and when the fixture has to be abandoned.</param>
+	/// <param name="reporter">Told what the worker is doing, and when it is lost.</param>
 	/// <param name="manager">Screenshot storage the drivers write through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	private static void StartAndRunFixture(
-		PlatformConfig config,
-		IReadOnlyList<TestCase> cases,
+	/// <returns>Why the worker was lost, or <c>null</c> when it ran out of journeys or the run was interrupted.</returns>
+	private static WorkerLoss? RunWorkerOnNewDevice(
+		DeviceConfigRun configRun,
+		int worker,
 		FrameworkConfig.BackendSetup? backendSetup,
 		Action<TestDriver>? prepareDevice,
-		TimeSpan waitBudget,
 		Uri appiumServerUrl,
 		RunReporter reporter,
 		ScreenshotManager manager,
 		CancellationToken cancellationToken
 	)
 	{
-		// Started before the devices are, so the fixture's time covers bringing them up: that is part
-		// of what a run with more devices per fixture costs.
-		var timings = new FixtureTimings(waitBudget);
+		// Started before the devices are, so the time of the device config's part of the run covers bringing them up:
+		// that is part of what a run with more devices per device config costs.
+		var timings = new DeviceConfigTimings(waitBudget);
 		try
 		{
 			IReadOnlyList<string> deviceIds;
@@ -472,14 +480,14 @@ public static class SuiteRunner
 			{
 				deviceIds = config.StartDevices(
 					DeviceReadyTimeout,
-					reason => reporter.FixtureStartRetrying(config, reason),
+					reason => reporter.DeviceConfigStartRetrying(config, reason),
 					reporter.Log,
 					cancellationToken
 				);
 			}
 			catch (InvalidOperationException ex)
 			{
-				reporter.FixtureSkipped(config, cases.Count, $"its devices could not be started: {ex.Message}");
+				reporter.DeviceConfigSkipped(config, cases.Count, $"its devices could not be started: {ex.Message}");
 				return;
 			}
 
@@ -491,8 +499,8 @@ public static class SuiteRunner
 			var queue = new ConcurrentQueue<TestCase>(cases);
 			var started = 0;
 			var lost = new string?[deviceIds.Count];
-			// Each worker minds the token itself and closes its own session on the way out, so the fixture
-			// waits for all of them rather than leaving one mid-cleanup when the run is interrupted.
+			// Each worker minds the token itself and closes its own session on the way out, so the device config's part
+			// of the run waits for all of them rather than leaving one mid-cleanup when the run is interrupted.
 			Task.WaitAll([
 				.. deviceIds.Select(
 					(deviceId, index) =>
@@ -531,26 +539,30 @@ public static class SuiteRunner
 
 			if (started == 0)
 			{
-				reporter.FixtureSkipped(config, cases.Count, Verdict("none of its devices could host the app", lost));
+				reporter.DeviceConfigSkipped(
+					config,
+					cases.Count,
+					Verdict("none of its devices could host the app", lost)
+				);
 			}
 			else if (!queue.IsEmpty)
 			{
-				reporter.FixtureSkipped(config, queue.Count, Verdict("every device it had was lost", lost));
+				reporter.DeviceConfigSkipped(config, queue.Count, Verdict("every device it had was lost", lost));
 			}
 		}
 		finally
 		{
-			reporter.FixtureFinished(config, timings);
+			reporter.DeviceConfigFinished(config, timings);
 		}
 	}
 
 	/// <summary>
-	/// Words a fixture's abandonment from its workers' losses: a lone worker's reason stands on its
-	/// own, and several are listed under the summary.
+	/// Words why a device config's journeys were abandoned from why its workers were lost: a lone worker's reason
+	/// stands on its own, and several are listed under the summary, each with its worker.
 	/// </summary>
-	/// <param name="summary">What happened to the fixture as a whole.</param>
-	/// <param name="lost">Why each worker is gone, by index.</param>
-	private static string Verdict(string summary, string?[] lost) =>
+	/// <param name="summary">What happened to the device config's part of the run as a whole.</param>
+	/// <param name="losses">Why each of its workers was lost, in the order they were.</param>
+	private static string Verdict(string summary, IReadOnlyList<WorkerLoss> losses) =>
 		lost.Length == 1
 			? lost[0] ?? string.Empty
 			: $"{summary}:\n"
@@ -563,14 +575,14 @@ public static class SuiteRunner
 	/// <param name="reporter">Told when the session is ready to run journeys, or being retried.</param>
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <param name="failure">Why the session could not be opened with its backend, ready to print; empty on success.</param>
+	/// <param name="loss">Why the session could not be opened with its backend; <c>null</c> on success.</param>
 	/// <returns>The live session, or <c>null</c> when it could not be opened with its backend.</returns>
 	private static TestDriver? OpenSession(
 		Worker worker,
 		RunReporter reporter,
 		ScreenshotManager manager,
 		CancellationToken cancellationToken,
-		out string failure
+		out WorkerLoss? loss
 	)
 	{
 		var driver = TryStartSession(worker, manager, reporter, cancellationToken, out failure);
@@ -602,7 +614,7 @@ public static class SuiteRunner
 			return null;
 		}
 
-		reporter.FixtureReady(worker.Config, worker.Index);
+		reporter.DeviceConfigReady(worker.Config, worker.Index);
 		return driver;
 
 		// Starts the app again after it looked crashed on startup. Returns why it would not run, ready
@@ -615,7 +627,7 @@ public static class SuiteRunner
 			{
 				// One crash is not yet the build's: an app can die once on a device that has only just
 				// booted and then run. A build that cannot start dies again.
-				reporter.FixtureRetrying(
+				reporter.DeviceConfigRetrying(
 					worker.Config,
 					worker.Index,
 					"the app crashed on startup, so it is started again"
@@ -660,7 +672,7 @@ public static class SuiteRunner
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="reporter">Told when an attempt failed and another is coming.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <param name="error">Why every attempt failed, ready to print; empty on success.</param>
+	/// <param name="loss">Why every attempt failed; <c>null</c> on success.</param>
 	/// <returns>The live session, or <c>null</c> when it could not be opened.</returns>
 	/// <exception cref="OperationCanceledException">The run was interrupted.</exception>
 	private static TestDriver? TryStartSession(
@@ -668,7 +680,7 @@ public static class SuiteRunner
 		ScreenshotManager manager,
 		RunReporter reporter,
 		CancellationToken cancellationToken,
-		out string error
+		out WorkerLoss? loss
 	)
 	{
 		error = string.Empty;
@@ -690,7 +702,7 @@ public static class SuiteRunner
 				out var fault
 			);
 
-			if (readiness != PlatformConfig.DeviceReadiness.Ready)
+			if (readiness != DeviceConfig.DeviceReadiness.Ready)
 			{
 				reporter.Log.Write(
 					worker.Config,
@@ -715,14 +727,14 @@ public static class SuiteRunner
 				// out its whole boot, minutes in which the worker would otherwise say nothing.
 				if (worker.Config.CanRestartDevice)
 				{
-					reporter.FixtureRetrying(
+					reporter.DeviceConfigRetrying(
 						worker.Config,
 						worker.Index,
 						readiness switch
 						{
-							PlatformConfig.DeviceReadiness.Unresponsive =>
+							DeviceConfig.DeviceReadiness.Unresponsive =>
 								"its device stopped responding — restarting it and waiting for it to boot",
-							PlatformConfig.DeviceReadiness.Faulty =>
+							DeviceConfig.DeviceReadiness.Faulty =>
 								$"its device is faulty ({fault}) — restarting it and waiting for it to boot",
 							_ => "restarting its device for the last attempt, and waiting for it to boot",
 						}
@@ -755,7 +767,7 @@ public static class SuiteRunner
 				failure =
 					$"the adb server on this Mac was stopped while the run waited for the device, {AdbServerStopExplanation}";
 			}
-			else if (readiness == PlatformConfig.DeviceReadiness.Faulty)
+			else if (readiness == DeviceConfig.DeviceReadiness.Faulty)
 			{
 				// A session would open on it, and every journey would then fail on what it shows.
 				error =
@@ -811,14 +823,14 @@ public static class SuiteRunner
 					: $"no Appium session opened in {SessionStartAttempts} attempts: {failure}";
 			if (attempt < SessionStartAttempts)
 			{
-				reporter.FixtureRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
+				reporter.DeviceConfigRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
 			}
 		}
 
 		return null;
 
-		bool IsNotReadyBecauseAdbServerStopped(PlatformConfig.DeviceReadiness readiness, int? adbServerPid) =>
-			readiness != PlatformConfig.DeviceReadiness.Ready
+		bool IsNotReadyBecauseAdbServerStopped(DeviceConfig.DeviceReadiness readiness, int? adbServerPid) =>
+			readiness != DeviceConfig.DeviceReadiness.Ready
 			&& worker.Config.HasAdbServerStoppedSince(adbServerPid, reporter.Log);
 	}
 
@@ -836,15 +848,15 @@ public static class SuiteRunner
 	/// </param>
 	/// <returns>Whether to restart the device before this attempt.</returns>
 	internal static bool ShouldRestartDevice(
-		PlatformConfig.DeviceReadiness readiness,
+		DeviceConfig.DeviceReadiness readiness,
 		bool isLastAttempt,
 		Exception? lastDeviceFailure
 	) =>
-		readiness is PlatformConfig.DeviceReadiness.Unresponsive or PlatformConfig.DeviceReadiness.Faulty
+		readiness is DeviceConfig.DeviceReadiness.Unresponsive or DeviceConfig.DeviceReadiness.Faulty
 		|| (isLastAttempt && lastDeviceFailure is WebDriverException or TimeoutException);
 
 	/// <summary>
-	/// Runs journeys from the fixture's queue on one worker until the queue is empty, replacing the
+	/// Runs journeys from the device config's queue on one worker until the queue is empty, replacing the
 	/// session when the device stops answering it. The device's automation process can die under a
 	/// journey while the app and the Appium server both stay up, and every command after that fails
 	/// the same way, so a session outliving its device turns every journey the worker takes into a
@@ -856,12 +868,12 @@ public static class SuiteRunner
 	/// </summary>
 	/// <param name="worker">The worker to run on.</param>
 	/// <param name="driver">Its live session, with the backend attached.</param>
-	/// <param name="queue">The fixture's journeys still to run, shared with its other workers.</param>
+	/// <param name="queue">The device config's journeys still to run, shared with its other workers.</param>
 	/// <param name="reporter">Told each journey's outcome, and when the worker is lost.</param>
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <returns>Why the worker dropped out, ready to print, or <c>null</c> when it drained the queue.</returns>
-	private static string? RunWorker(
+	/// <returns>Why the worker was lost, or <c>null</c> when it drained the queue.</returns>
+	private static WorkerLoss? RunWorker(
 		Worker worker,
 		TestDriver driver,
 		ConcurrentQueue<TestCase> queue,
@@ -908,7 +920,7 @@ public static class SuiteRunner
 				{
 					// Put back rather than failed, like a worker that has lost its session: the
 					// journey has still not been run against a device in a state to run it, and a
-					// healthy worker of the same fixture may yet take it.
+					// healthy worker of the same device config may yet take it.
 					queue.Enqueue(testCase);
 					return Lose(
 						$"the app stopped responding on it during {NotRespondingRetries + 1} journeys, so its device "
@@ -936,7 +948,7 @@ public static class SuiteRunner
 					freezesLeft--;
 				}
 
-				reporter.FixtureRetrying(
+				reporter.DeviceConfigRetrying(
 					worker.Config,
 					worker.Index,
 					frozen ? $"the app stopped responding under {testCase.Journey.Name}, so it runs again"

@@ -10,7 +10,7 @@ namespace MobileJourneys;
 /// its Settings app offers seven presets — 0.85, 1.0, 1.15, 1.30, 1.50, 1.80 and 2.0 from
 /// Android 14 on. Each category maps to the nearest of them, so several categories share a
 /// scale, and the largest ones all reach Android's largest. See the platform-specific
-/// <c>SetSystemFontSize</c> overrides on <see cref="PlatformConfig"/> for the exact mapping.
+/// <c>SetSystemFontSize</c> overrides on <see cref="DeviceConfig"/> for the exact mapping.
 /// </remarks>
 public enum SystemFontSize
 {

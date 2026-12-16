@@ -5,9 +5,9 @@ using NUnit.Framework;
 namespace MobileJourneys.Tests;
 
 [TestFixture]
-public sealed class PlatformConfigTests
+public sealed class DeviceConfigTests
 {
-	private static readonly IosPlatformConfig IosLight = new(
+	private static readonly IosDeviceConfig IosLight = new(
 		"26.2",
 		"iPhone 17 Pro",
 		IsLightTheme: true,
@@ -20,7 +20,7 @@ public sealed class PlatformConfigTests
 		0.005
 	);
 
-	private static readonly AndroidPlatformConfig AndroidDark = new(
+	private static readonly AndroidDeviceConfig AndroidDark = new(
 		"15",
 		"Small Phone",
 		"Pixel_API35",
@@ -36,21 +36,21 @@ public sealed class PlatformConfigTests
 	);
 
 	[Test]
-	public void IosPlatformConfigReportsIosPlatformAndXCUITest()
+	public void IosDeviceConfigReportsIosPlatformAndXCUITest()
 	{
 		_ = IosLight.Platform.Should().Be(TestPlatform.iOS);
 		_ = IosLight.AutomationName.Should().Be("XCUITest");
 	}
 
 	[Test]
-	public void AndroidPlatformConfigReportsAndroidPlatformAndUiAutomator2()
+	public void AndroidDeviceConfigReportsAndroidPlatformAndUiAutomator2()
 	{
 		_ = AndroidDark.Platform.Should().Be(TestPlatform.Android);
 		_ = AndroidDark.AutomationName.Should().Be("UiAutomator2");
 	}
 
 	[Test]
-	public void ToStringEqualsDeviceName() => IosLight.ToString().Should().Be(IosLight.DeviceName);
+	public void ToStringEqualsName() => IosLight.ToString().Should().Be(IosLight.Name);
 
 	[Test]
 	public void InstancesDefaultsToOne() => _ = IosLight.Instances.Should().Be(1);
@@ -66,22 +66,11 @@ public sealed class PlatformConfigTests
 	public void AppLocaleWithoutARegionIsRejectedWhenConstructed() =>
 		_ = FluentActions
 			.Invoking(() =>
-				new IosPlatformConfig(
-					"26.2",
-					"iPhone",
-					true,
-					CultureInfo.GetCultureInfo("ja"),
-					"id",
-					"/app",
-					1,
-					2,
-					3,
-					0
-				)
+				new IosDeviceConfig("26.2", "iPhone", true, CultureInfo.GetCultureInfo("ja"), "id", "/app", 1, 2, 3, 0)
 			)
 			.Should()
 			.Throw<ArgumentException>()
-			.WithParameterName(nameof(PlatformConfig.AppLocale));
+			.WithParameterName(nameof(DeviceConfig.AppLocale));
 
 	[Test]
 	public void AppLocaleWithoutARegionIsRejectedWhenCopied() =>
@@ -89,7 +78,7 @@ public sealed class PlatformConfigTests
 			.Invoking(() => AndroidDark with { AppLocale = CultureInfo.GetCultureInfo("ja") })
 			.Should()
 			.Throw<ArgumentException>()
-			.WithParameterName(nameof(PlatformConfig.AppLocale));
+			.WithParameterName(nameof(DeviceConfig.AppLocale));
 
 	[Test]
 	public void AppLocaleInvariantIsRejected() =>
@@ -97,7 +86,7 @@ public sealed class PlatformConfigTests
 			.Invoking(() => IosLight with { AppLocale = CultureInfo.InvariantCulture })
 			.Should()
 			.Throw<ArgumentException>()
-			.WithParameterName(nameof(PlatformConfig.AppLocale));
+			.WithParameterName(nameof(DeviceConfig.AppLocale));
 
 	[Test]
 	public void IosLaunchArgumentsSetTheAppsLanguageAndRegion() =>
@@ -158,7 +147,7 @@ public sealed class PlatformConfigTests
 	public void ResolveAppBinaryPathReturnsPathWhenBinaryExists()
 	{
 		// Use the test assembly itself as a stand-in "existing binary".
-		var existing = typeof(PlatformConfigTests).Assembly.Location;
+		var existing = typeof(DeviceConfigTests).Assembly.Location;
 		var config = AndroidDark with { AppBinaryPath = existing };
 
 		_ = config.ResolveAppBinaryPath().Should().Be(existing);

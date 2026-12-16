@@ -3,7 +3,7 @@ namespace MobileJourneys;
 /// <summary>What comparing a freshly captured screenshot against its step's baseline found.</summary>
 public enum ScreenshotOutcome
 {
-	/// <summary>The capture matched the baseline within the fixture's tolerance.</summary>
+	/// <summary>The capture matched the baseline within the device config's tolerance.</summary>
 	Matched,
 
 	/// <summary>The capture differed from the baseline, and was kept as a new capture.</summary>

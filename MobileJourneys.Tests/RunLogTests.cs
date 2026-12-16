@@ -27,13 +27,13 @@ public sealed class RunLogTests
 	}
 
 	[Test]
-	public void WriteForAWorkerNamesItsFixtureAndItsNumber()
+	public void WriteForAWorkerNamesItsDeviceConfigAndItsNumber()
 	{
 		using var log = new TestRunLog();
 
-		log.Log.Write(TestFixtures.Android, 2, "device up");
+		log.Log.Write(TestDeviceConfigs.Android, 2, "device up");
 
-		_ = log.Text.Should().Contain($"  {TestFixtures.Android.DeviceName} #2  device up");
+		_ = log.Text.Should().Contain($"  {TestDeviceConfigs.Android.Name} #2  device up");
 	}
 
 	[Test]

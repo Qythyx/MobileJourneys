@@ -5,8 +5,8 @@ using System.Text;
 namespace MobileJourneys;
 
 /// <summary>
-/// An HTTP host a fixture's app talks to, and the channel the harness drives that app through. One
-/// host serves one fixture, each on its own port, so fixtures a suite runs concurrently never share
+/// An HTTP host the app on one device talks to, and the channel the harness drives that app through. One
+/// host serves one device, each on its own port, so devices a suite runs concurrently never share
 /// state.
 /// <para>
 /// A consumer subclasses this to answer its own app's routes. The control channel is

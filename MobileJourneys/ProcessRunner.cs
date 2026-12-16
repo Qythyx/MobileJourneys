@@ -4,7 +4,7 @@ using System.Globalization;
 namespace MobileJourneys;
 
 /// <summary>
-/// Internal wrapper around <see cref="Process"/> used by platform configs to invoke
+/// Internal wrapper around <see cref="Process"/> used by device configs to invoke
 /// out-of-process tools (<c>xcrun</c>, <c>adb</c>) without duplicating the boilerplate.
 /// Arguments are passed individually and forwarded via <see cref="ProcessStartInfo.ArgumentList"/>
 /// so callers don't have to worry about shell quoting / escaping.

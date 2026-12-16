@@ -47,7 +47,7 @@ public static class ScreenshotViewer
 	/// reflecting the current on-disk state. No-op when the configured storage is not
 	/// filesystem-backed.
 	/// </summary>
-	/// <param name="config">Framework configuration providing the journeys, platforms, and storage.</param>
+	/// <param name="config">Framework configuration providing the journeys, device configs, and storage.</param>
 	public static void WriteStaticAssets(FrameworkConfig config)
 	{
 		if (config.Storage is not FilesystemScreenshotStorage storage)
@@ -72,7 +72,7 @@ public static class ScreenshotViewer
 	/// Accept/Discard/Delete/Rerun actions call back into this server, and each action that changes
 	/// the screenshots rewrites the static assets too.
 	/// </summary>
-	/// <param name="config">Framework configuration providing the journeys, platforms, and storage.</param>
+	/// <param name="config">Framework configuration providing the journeys, device configs, and storage.</param>
 	/// <returns>Process exit code.</returns>
 	public static int RunReviewServer(FrameworkConfig config)
 	{
@@ -318,8 +318,8 @@ public static class ScreenshotViewer
 			case "accept" or "reject":
 			{
 				var request = JsonSerializer.Deserialize<StepRequest>(body, RequestOptions);
-				var platform = config.FindPlatform(request?.Config);
-				if (request is null || platform is null || request.Journeys is not { Count: > 0 })
+				var deviceConfig = config.FindDeviceConfig(request?.Config);
+				if (request is null || deviceConfig is null || request.Journeys is not { Count: > 0 })
 				{
 					TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("bad request"));
 					return;
@@ -337,7 +337,7 @@ public static class ScreenshotViewer
 				{
 					// One baseline serves every journey through the step, so it is written once — from the
 					// capture of the journey whose artifacts the page was showing.
-					var shown = new TestStep(platform, request.Container, request.Step, request.Journeys[0]);
+					var shown = new TestStep(deviceConfig, request.Container, request.Step, request.Journeys[0]);
 					var newBytes = storage.ReadNewScreenshot(shown);
 					if (newBytes is null)
 					{
@@ -351,7 +351,7 @@ public static class ScreenshotViewer
 				foreach (var journey in request.Journeys)
 				{
 					storage.DeleteFailureArtifactsForStep(
-						new TestStep(platform, request.Container, request.Step, journey)
+						new TestStep(deviceConfig, request.Container, request.Step, journey)
 					);
 				}
 
@@ -360,8 +360,8 @@ public static class ScreenshotViewer
 			case "delete-extraneous":
 			{
 				var request = JsonSerializer.Deserialize<FileRequest>(body, RequestOptions);
-				var platform = config.FindPlatform(request?.Config);
-				if (request is null || platform is null)
+				var deviceConfig = config.FindDeviceConfig(request?.Config);
+				if (request is null || deviceConfig is null)
 				{
 					TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("bad request"));
 					return;
@@ -373,8 +373,8 @@ public static class ScreenshotViewer
 					return;
 				}
 
-				storage.DeleteStoredFile(platform, request.Container, request.File);
-				storage.CleanupEmptyContainers(platform);
+				storage.DeleteStoredFile(deviceConfig, request.Container, request.File);
+				storage.CleanupEmptyContainers(deviceConfig);
 				break;
 			}
 			case "delete-all-extraneous":
@@ -382,16 +382,16 @@ public static class ScreenshotViewer
 				break;
 			case "accept-all-new":
 			{
-				var platform = config.FindPlatform(
-					JsonSerializer.Deserialize<PlatformRequest>(body, RequestOptions)?.Config
+				var deviceConfig = config.FindDeviceConfig(
+					JsonSerializer.Deserialize<DeviceConfigRequest>(body, RequestOptions)?.Config
 				);
-				if (platform is null)
+				if (deviceConfig is null)
 				{
 					TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("bad request"));
 					return;
 				}
 
-				storage.AcceptCapturesWithoutBaselines(platform, expected);
+				storage.AcceptCapturesWithoutBaselines(deviceConfig, expected);
 				break;
 			}
 			case "rerun":
@@ -412,16 +412,16 @@ public static class ScreenshotViewer
 	}
 
 	/// <summary>
-	/// Reruns the requested journeys on the requested platforms. Every scope reruns the same journeys;
-	/// they differ only in which fixtures they run on — every platform ("all"), only the ones where
+	/// Reruns the requested journeys on the requested device configs. Every scope reruns the same journeys;
+	/// they differ only in which device configs' devices they run on — every device config ("all"), only the ones where
 	/// one of them currently has failures ("failed"), or the single originating one.
 	/// <see cref="RerunRequest.Embed"/> passes <c>-p:EmbedAssemblies=true</c> to rebuild and re-embed
 	/// the app first.
 	/// </summary>
 	/// <param name="context">The request to respond to.</param>
-	/// <param name="config">Framework configuration providing the journeys and platforms.</param>
-	/// <param name="storage">Storage consulted to find which platforms currently have failures.</param>
-	/// <param name="request">The journeys, scope, originating platform, and whether to rebuild the app.</param>
+	/// <param name="config">Framework configuration providing the journeys and device configs.</param>
+	/// <param name="storage">Storage consulted to find which device configs currently have failures.</param>
+	/// <param name="request">The journeys, scope, originating device config, and whether to rebuild the app.</param>
 	private static void StartRerun(
 		HttpListenerContext context,
 		FrameworkConfig config,
@@ -436,19 +436,19 @@ public static class ScreenshotViewer
 			return;
 		}
 
-		List<PlatformConfig> platforms = request.Scope switch
+		List<DeviceConfig> deviceConfigs = request.Scope switch
 		{
-			"all" => [.. config.PlatformConfigs],
+			"all" => [.. config.DeviceConfigs],
 			"failed" =>
 			[
-				.. config.PlatformConfigs.Where(p => journeys.Any(journey => storage.HasFailureArtifacts(p, journey))),
+				.. config.DeviceConfigs.Where(p => journeys.Any(journey => storage.HasFailureArtifacts(p, journey))),
 			],
-			_ => config.FindPlatform(request.Config) is { } single ? [single] : [],
+			_ => config.FindDeviceConfig(request.Config) is { } single ? [single] : [],
 		};
 
-		if (platforms.Count == 0)
+		if (deviceConfigs.Count == 0)
 		{
-			TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("no matching platforms"));
+			TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("no matching device configs"));
 			return;
 		}
 
@@ -456,13 +456,13 @@ public static class ScreenshotViewer
 		{
 			"all" => [],
 			"failed" => ["--rerun"],
-			_ => ["--filter", platforms[0].DeviceName],
+			_ => ["--filter", deviceConfigs[0].Name],
 		};
 
 		LaunchRerun(
 			context,
 			config,
-			$"{string.Join(", ", journeys.Select(j => j.Name))} on {string.Join(", ", platforms.Select(p => p.DeviceName))}"
+			$"{string.Join(", ", journeys.Select(j => j.Name))} on {string.Join(", ", deviceConfigs.Select(p => p.Name))}"
 				+ (request.Embed ? " (rebuilding app)" : string.Empty),
 			request.Embed ? ["-p:EmbedAssemblies=true"] : [],
 			["--journey", .. journeys.Select(j => j.Name), .. scopeArgs]
@@ -470,39 +470,39 @@ public static class ScreenshotViewer
 	}
 
 	/// <summary>
-	/// Reruns the whole suite, or the part of it that runs on one platform. Two orthogonal flags:
+	/// Reruns the whole suite, or the part of it that runs on one device config. Two orthogonal flags:
 	/// <see cref="RerunAllRequest.Failed"/> passes <c>--rerun</c> to run only the journeys that
 	/// currently have failure artifacts (otherwise every journey); <see cref="RerunAllRequest.Embed"/>
 	/// passes <c>-p:EmbedAssemblies=true</c> to rebuild and re-embed the app first (needed after
 	/// app-code changes). The two combine.
 	/// </summary>
 	/// <param name="context">The request to respond to.</param>
-	/// <param name="config">Framework configuration providing the platforms the run reports against.</param>
+	/// <param name="config">Framework configuration providing the device configs the run reports against.</param>
 	/// <param name="request">
-	/// Whether to limit to failing journeys and/or rebuild the app first, and the one platform to run
+	/// Whether to limit to failing journeys and/or rebuild the app first, and the one device config to run
 	/// on, if not all of them.
 	/// </param>
 	private static void StartRerunAll(HttpListenerContext context, FrameworkConfig config, RerunAllRequest? request)
 	{
 		var failed = request?.Failed ?? false;
 		var embed = request?.Embed ?? false;
-		var platform = config.FindPlatform(request?.Config);
-		if (request?.Config is not null && platform is null)
+		var deviceConfig = config.FindDeviceConfig(request?.Config);
+		if (request?.Config is not null && deviceConfig is null)
 		{
-			TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("unknown platform"));
+			TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("unknown device config"));
 			return;
 		}
 
 		List<string> journeyArgs = failed ? ["--rerun"] : [];
-		List<string> platformArgs = platform is null ? [] : ["--filter", platform.DeviceName];
+		List<string> deviceConfigArgs = deviceConfig is null ? [] : ["--filter", deviceConfig.Name];
 		LaunchRerun(
 			context,
 			config,
 			(failed ? "failed journeys" : "all journeys")
-				+ (platform is null ? string.Empty : $" on {platform.DeviceName}")
+				+ (deviceConfig is null ? string.Empty : $" on {deviceConfig.Name}")
 				+ (embed ? " (rebuilding app)" : string.Empty),
 			embed ? ["-p:EmbedAssemblies=true"] : [],
-			[.. journeyArgs, .. platformArgs]
+			[.. journeyArgs, .. deviceConfigArgs]
 		);
 	}
 
@@ -512,7 +512,7 @@ public static class ScreenshotViewer
 	/// fight over the simulators — so this answers 409 when one is already going.
 	/// </summary>
 	/// <param name="context">The request to answer with the new job's id, or an error.</param>
-	/// <param name="config">Framework configuration providing the platforms the run reports against.</param>
+	/// <param name="config">Framework configuration providing the device configs the run reports against.</param>
 	/// <param name="description">Human-readable summary of what is being rerun, shown on the page.</param>
 	/// <param name="buildArgs">MSBuild properties for <c>dotnet run</c> itself, before the <c>--</c>.</param>
 	/// <param name="runnerArgs">Arguments for the runner, after the <c>--</c> — the journey selection, or <c>--rerun</c>.</param>
@@ -661,7 +661,7 @@ public static class ScreenshotViewer
 
 	private sealed record FileRequest(string Config, string Container, string File);
 
-	private sealed record PlatformRequest(string Config);
+	private sealed record DeviceConfigRequest(string Config);
 
 	private sealed record RerunRequest(string Config, IReadOnlyList<string> Journeys, string Scope, bool Embed);
 

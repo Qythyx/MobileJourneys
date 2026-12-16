@@ -25,4 +25,11 @@ public sealed record JourneyStep(
 	/// expectation when the action is <see cref="None"/>.
 	/// </summary>
 	public string Name => Action is None && Expect is [var first, ..] ? first.Label : Action.Label;
+
+	/// <summary>
+	/// Whether the step runs on a device: every step does on a phone that folds, and every step but a
+	/// <see cref="SwitchScreen"/> on one that doesn't.
+	/// </summary>
+	/// <param name="deviceFolds">Whether the device folds.</param>
+	internal bool RunsOn(bool deviceFolds) => throw new NotImplementedException();
 }

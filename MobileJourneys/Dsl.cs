@@ -57,29 +57,30 @@ public static class Dsl
 		bool prefetchMasks
 	) => new(action, expect, maskElements, prefetchMasks);
 
-	/// <summary>Creates a <see cref="JourneyTree"/> root sharing one scenario and start state.</summary>
+	/// <summary>Creates a <see cref="JourneyDefinition"/>, the root of a tree of journeys for phones that don't
+	/// fold.</summary>
 	/// <param name="scenario">The mock backend configuration for every journey in the tree.</param>
 	/// <param name="initialExpect">Expectations for the initial screen before any steps execute.</param>
 	/// <param name="steps">Steps common to every journey in the tree.</param>
 	/// <param name="children">The nodes that diverge after the root's steps; empty for a single-journey tree.</param>
 	/// <param name="name">Auto-populated from the field name via CallerMemberName.</param>
-	public static JourneyTree Tree(
+	public static JourneyDefinition Definition(
 		IJourneyEnvironment scenario,
 		Expectation[] initialExpect,
 		JourneyStep[] steps,
 		Branch[] children,
 		[CallerMemberName] string name = ""
-	) => new(scenario, initialExpect, steps, children, null, name);
+	) => new(scenario, initialExpect, steps, children, [], name);
 
-	/// <summary>Creates a <see cref="JourneyTree"/> root whose initial screenshot excludes the given
-	/// mask elements.</summary>
+	/// <summary>Creates a <see cref="JourneyDefinition"/>, the root of a tree of journeys for phones that don't
+	/// fold, whose initial screenshot excludes the given mask elements.</summary>
 	/// <param name="scenario">The mock backend configuration for every journey in the tree.</param>
 	/// <param name="initialExpect">Expectations for the initial screen before any steps execute.</param>
 	/// <param name="steps">Steps common to every journey in the tree.</param>
 	/// <param name="children">The nodes that diverge after the root's steps; empty for a single-journey tree.</param>
 	/// <param name="initialMaskElements">AutomationIds excluded from the initial screenshot's diff.</param>
 	/// <param name="name">Auto-populated from the field name via CallerMemberName.</param>
-	public static JourneyTree Tree(
+	public static JourneyDefinition Definition(
 		IJourneyEnvironment scenario,
 		Expectation[] initialExpect,
 		JourneyStep[] steps,
@@ -88,6 +89,23 @@ public static class Dsl
 		[CallerMemberName] string name = ""
 	) => new(scenario, initialExpect, steps, children, initialMaskElements, name);
 
+	/// <summary>Creates a <see cref="FoldableJourneyDefinition"/>, the root of a tree of journeys for phones that
+	/// fold.</summary>
+	/// <param name="startingScreen">The screen the app is launched on at the start of each journey.</param>
+	/// <param name="scenario">The mock backend configuration for every journey in the tree.</param>
+	/// <param name="initialExpect">Expectations for the initial screen before any steps execute.</param>
+	/// <param name="steps">Steps common to every journey in the tree.</param>
+	/// <param name="children">The nodes that diverge after the root's steps; empty for a single-journey tree.</param>
+	/// <param name="name">Auto-populated from the field name via CallerMemberName.</param>
+	public static FoldableJourneyDefinition FoldableDefinition(
+		FoldableScreen startingScreen,
+		IJourneyEnvironment scenario,
+		Expectation[] initialExpect,
+		JourneyStep[] steps,
+		Branch[] children,
+		[CallerMemberName] string name = ""
+	) => new(startingScreen, scenario, initialExpect, steps, children, [], name);
+
 	#endregion Tree assembly
 
 	#region Actions
@@ -95,6 +113,10 @@ public static class Dsl
 	/// <summary>Creates a <see cref="Actions.Tap"/> action.</summary>
 	/// <param name="automationId">AutomationId of the element to tap.</param>
 	public static Tap Tap(string automationId) => new(automationId);
+
+	/// <summary>Creates a <see cref="Actions.SwitchScreen"/> action.</summary>
+	/// <param name="screen">The screen to move the app to.</param>
+	public static SwitchScreen SwitchScreen(FoldableScreen screen) => new(screen);
 
 	/// <summary>Creates a <see cref="Actions.TypeText"/> action.</summary>
 	/// <param name="automationId">AutomationId of the element to type into.</param>

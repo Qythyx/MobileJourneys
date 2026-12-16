@@ -7,7 +7,7 @@ namespace MobileJourneys.Tests;
 /// <summary>
 /// Covers <see cref="FailureSummary"/>. <see cref="FailureSummary.RecordFailure"/> is the
 /// load-bearing entry point that <see cref="RunReporter.JourneyCompleted"/> calls;
-/// <see cref="FailureSummary.Print"/> emits the end-of-run banner that groups failures by fixture.
+/// <see cref="FailureSummary.Print"/> emits the end-of-run banner that groups failures by device config.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -16,41 +16,41 @@ public sealed class FailureSummaryTests
 	[SetUp]
 	public void Reset() => FailureSummary.ResetForTest();
 
-	private static TestCase MakeCase(PlatformConfig config, string journeyName) =>
-		new(config, new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], journeyName));
+	private static TestCase MakeCase(DeviceConfig config, string journeyName) =>
+		new(config, new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], journeyName));
 
 	[Test]
 	public void RecordFailureFirstCallAddsConfigEntry()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
 
 		var snapshot = FailureSummary.SnapshotForTest();
 		_ = snapshot.Should().HaveCount(1);
-		_ = snapshot[TestFixtures.Ios.ToString()].Should().BeEquivalentTo(["Login"]);
+		_ = snapshot[TestDeviceConfigs.Ios.ToString()].Should().BeEquivalentTo(["Login"]);
 	}
 
 	[Test]
 	public void RecordFailureMultipleJourneysSameConfigAggregateUnderOneKey()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Logout"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Settings"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Logout"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Settings"));
 
 		var snapshot = FailureSummary.SnapshotForTest();
 		_ = snapshot.Should().HaveCount(1);
-		_ = snapshot[TestFixtures.Ios.ToString()].Should().BeEquivalentTo(["Login", "Logout", "Settings"]);
+		_ = snapshot[TestDeviceConfigs.Ios.ToString()].Should().BeEquivalentTo(["Login", "Logout", "Settings"]);
 	}
 
 	[Test]
 	public void RecordFailureDifferentConfigsStayInSeparateEntries()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Android, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Android, "Login"));
 
 		var snapshot = FailureSummary.SnapshotForTest();
 		_ = snapshot.Should().HaveCount(2);
-		_ = snapshot[TestFixtures.Ios.ToString()].Should().BeEquivalentTo(["Login"]);
-		_ = snapshot[TestFixtures.Android.ToString()].Should().BeEquivalentTo(["Login"]);
+		_ = snapshot[TestDeviceConfigs.Ios.ToString()].Should().BeEquivalentTo(["Login"]);
+		_ = snapshot[TestDeviceConfigs.Android.ToString()].Should().BeEquivalentTo(["Login"]);
 	}
 
 	[Test]
@@ -66,9 +66,9 @@ public sealed class FailureSummaryTests
 	[Test]
 	public void PrintBannerIncludesTotalFailureCount()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Logout"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Android, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Logout"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Android, "Login"));
 		using var sw = new StringWriter();
 
 		FailureSummary.Print(sw);
@@ -79,14 +79,14 @@ public sealed class FailureSummaryTests
 	[Test]
 	public void PrintGroupsJourneysUnderTheirConfigName()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Logout"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Logout"));
 		using var sw = new StringWriter();
 
 		FailureSummary.Print(sw);
 
 		var output = sw.ToString();
-		_ = output.Should().Contain(TestFixtures.Ios.ToString());
+		_ = output.Should().Contain(TestDeviceConfigs.Ios.ToString());
 		_ = output.Should().Contain("    - Login");
 		_ = output.Should().Contain("    - Logout");
 	}
@@ -96,15 +96,15 @@ public sealed class FailureSummaryTests
 	{
 		// Insertion order is iOS first, but Android sorts before iOS — verify the banner
 		// reflects sort order, not insertion order, so reports are stable across runs.
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Login"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Android, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Login"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Android, "Login"));
 		using var sw = new StringWriter();
 
 		FailureSummary.Print(sw);
 
 		var output = sw.ToString();
-		var androidIdx = output.IndexOf(TestFixtures.Android.ToString(), StringComparison.Ordinal);
-		var iosIdx = output.IndexOf(TestFixtures.Ios.ToString(), StringComparison.Ordinal);
+		var androidIdx = output.IndexOf(TestDeviceConfigs.Android.ToString(), StringComparison.Ordinal);
+		var iosIdx = output.IndexOf(TestDeviceConfigs.Ios.ToString(), StringComparison.Ordinal);
 		_ = androidIdx.Should().BeGreaterThanOrEqualTo(0);
 		_ = iosIdx.Should().BeGreaterThanOrEqualTo(0);
 		_ = androidIdx.Should().BeLessThan(iosIdx);
@@ -113,9 +113,9 @@ public sealed class FailureSummaryTests
 	[Test]
 	public void PrintSortsJourneysAlphabeticallyWithinAConfig()
 	{
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Zeta"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Alpha"));
-		FailureSummary.RecordFailure(MakeCase(TestFixtures.Ios, "Mu"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Zeta"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Alpha"));
+		FailureSummary.RecordFailure(MakeCase(TestDeviceConfigs.Ios, "Mu"));
 		using var sw = new StringWriter();
 
 		FailureSummary.Print(sw);

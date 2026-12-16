@@ -7,19 +7,19 @@ namespace MobileJourneys.Framework;
 /// <summary>
 /// Collects what a run produced and renders it. Subclasses differ only in where progress goes —
 /// <see cref="ConsoleReporter"/> writes a line per step, <see cref="LiveStatusReporter"/> redraws a
-/// per-fixture table in place, and <see cref="WebReporter"/> POSTs it to the process that launched
+/// table with a row per device config in place, and <see cref="WebReporter"/> POSTs it to the process that launched
 /// the run. The tally, the failure recording, the end-of-run verdict and the writing of each event
 /// to the <see cref="RunLog"/> are the same either way and live here.
 /// </summary>
 /// <remarks>
-/// The platform fixtures run concurrently and report from different threads, so every write takes
+/// The devices run concurrently and report from different threads, so every write takes
 /// <see cref="Gate"/> — a line assembled from several coloured parts would otherwise interleave
-/// with another fixture's.
+/// with another device's.
 /// </remarks>
 /// <param name="log">The run's log, which each reported event is also written to.</param>
 internal abstract class RunReporter(RunLog log)
 {
-	/// <summary>Serializes console writes and the shared tally across the fixture threads.</summary>
+	/// <summary>Serializes console writes and the shared tally across the threads the devices run on.</summary>
 	protected static readonly Lock Gate = new();
 
 	/// <summary>The exit code of a run the reader interrupted — the shell's own for a SIGINT.</summary>
@@ -43,13 +43,13 @@ internal abstract class RunReporter(RunLog log)
 
 	private readonly List<JourneyResult> results = [];
 
-	/// <summary>Each fixture's timing record, once the fixture has finished with it.</summary>
-	private readonly Dictionary<PlatformConfig, FixtureTimings> timings = [];
+	/// <summary>Each device config's timing record, once its part of the run has finished with it.</summary>
+	private readonly Dictionary<DeviceConfig, DeviceConfigTimings> timings = [];
 
 	/// <summary>Runs from the reporter's creation, before any device starts, to the summary.</summary>
 	private readonly Stopwatch runStopwatch = Stopwatch.StartNew();
 
-	private int skippedFixtures;
+	private int skippedDeviceConfigs;
 
 	private bool interrupted;
 
@@ -64,7 +64,7 @@ internal abstract class RunReporter(RunLog log)
 	/// </summary>
 	/// <param name="displayName">The suite's display name.</param>
 	/// <param name="selected">How many journeys were selected.</param>
-	/// <param name="total">How many journeys exist across all fixtures.</param>
+	/// <param name="total">How many journeys exist across all device configs.</param>
 	/// <param name="runLogPath">The run log's file.</param>
 	public static void Header(string displayName, int selected, int total, string runLogPath)
 	{
@@ -117,9 +117,10 @@ internal abstract class RunReporter(RunLog log)
 	}
 
 	/// <summary>Reports a step that has finished.</summary>
-	/// <param name="step">Which screenshot the step produced — its fixture, container, numbered name,
-	/// and journey.</param>
-	/// <param name="worker">Which of the fixture's workers ran it, 1-based.</param>
+	/// <param name="step">
+	/// Which screenshot the step produced — its device config, container, numbered name, and journey.
+	/// </param>
+	/// <param name="worker">Which of the device config's workers ran it, 1-based.</param>
 	/// <param name="stepNumber">The step's 1-based position.</param>
 	/// <param name="totalSteps">How many steps the journey has.</param>
 	/// <param name="stepName">The step's bare name, without the number <see cref="TestStep.StepName"/> carries.</param>
@@ -148,7 +149,7 @@ internal abstract class RunReporter(RunLog log)
 
 	/// <summary>Renders a step that has finished.</summary>
 	/// <param name="step">Which screenshot the step produced.</param>
-	/// <param name="worker">Which of the fixture's workers ran it, 1-based.</param>
+	/// <param name="worker">Which of the device config's workers ran it, 1-based.</param>
 	/// <param name="stepNumber">The step's 1-based position.</param>
 	/// <param name="totalSteps">How many steps the journey has.</param>
 	/// <param name="stepName">The step's bare name.</param>
@@ -191,84 +192,87 @@ internal abstract class RunReporter(RunLog log)
 	protected abstract void ReportJourney(JourneyResult result);
 
 	/// <summary>
-	/// Reports a whole fixture that could not be run — the app failed to start on its device, say.
-	/// This fails the run: its journeys produce no results, so without this the summary would see
+	/// Reports that none of a device config's remaining journeys could be run — the app failed to start on its
+	/// devices, say. This fails the run: its journeys produce no results, so without this the summary would see
 	/// nothing wrong and report success for a run that tested nothing.
 	/// </summary>
-	/// <param name="config">The fixture that was abandoned.</param>
+	/// <param name="config">The device config whose journeys were abandoned.</param>
 	/// <param name="journeyCount">How many journeys it would have run.</param>
 	/// <param name="reason">Why it could not run, ready to print.</param>
-	public void FixtureSkipped(PlatformConfig config, int journeyCount, string reason)
+	public void DeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
 	{
 		Log.Write(config, $"skipped {journeyCount} journeys: {reason}");
 		lock (Gate)
 		{
-			skippedFixtures++;
+			skippedDeviceConfigs++;
 		}
 
-		ReportFixtureSkipped(config, journeyCount, reason);
+		ReportDeviceConfigSkipped(config, journeyCount, reason);
 	}
 
-	/// <summary>Renders an abandoned fixture.</summary>
-	/// <param name="config">The fixture that was abandoned.</param>
+	/// <summary>Renders a device config's abandoned journeys.</summary>
+	/// <param name="config">The device config whose journeys were abandoned.</param>
 	/// <param name="journeyCount">How many journeys it would have run.</param>
 	/// <param name="reason">Why it could not run, ready to print.</param>
-	protected abstract void ReportFixtureSkipped(PlatformConfig config, int journeyCount, string reason);
+	protected abstract void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason);
 
 	/// <summary>
-	/// Notes that one of a fixture's devices is up and its journeys are about to start, and again each
-	/// time that worker's session is replaced. Fixtures start inside the display rather than before it,
+	/// Notes that one of a device config's devices is up and its journeys are about to start, and again each
+	/// time that worker's session is replaced. Devices start inside the display rather than before it,
 	/// so without this a row would still read as starting until its first step finished — most of a
 	/// minute later.
 	/// </summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	public void FixtureReady(PlatformConfig config, int worker)
+	public void DeviceConfigReady(DeviceConfig config, int worker)
 	{
 		Log.Write(config, worker, "ready to run journeys");
-		ReportFixtureReady(config, worker);
+		ReportDeviceConfigReady(config, worker);
 	}
 
 	/// <summary>Renders a worker whose device is up, or whose session was replaced.</summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	protected virtual void ReportFixtureReady(PlatformConfig config, int worker) { }
+	protected virtual void ReportDeviceConfigReady(DeviceConfig config, int worker) { }
+
+	/// <summary>Notes that a device is being started for a new worker of a device config.</summary>
+	/// <param name="config">The device config the worker belongs to.</param>
+	/// <param name="worker">The new worker, 1-based.</param>
+	public void DeviceStarting(DeviceConfig config, int worker) => throw new NotImplementedException();
+
+	/// <summary>Renders a device starting for a new worker.</summary>
+	/// <param name="config">The device config the worker belongs to.</param>
+	/// <param name="worker">The new worker, 1-based.</param>
+	protected virtual void ReportDeviceStarting(DeviceConfig config, int worker) { }
+
+	/// <summary>Notes that a worker found no journeys left, and its device has been shut down.</summary>
+	/// <param name="config">The device config the worker belonged to.</param>
+	/// <param name="worker">The worker, 1-based.</param>
+	public void WorkerFinished(DeviceConfig config, int worker) => throw new NotImplementedException();
+
+	/// <summary>Renders a worker that found no journeys left.</summary>
+	/// <param name="config">The device config the worker belonged to.</param>
+	/// <param name="worker">The worker, 1-based.</param>
+	protected virtual void ReportWorkerFinished(DeviceConfig config, int worker) { }
 
 	/// <summary>
 	/// Notes that a worker's session start failed and is being tried again. A retry waits out the
 	/// device's boot, so without this the worker reads as merely slow to start for a minute or more.
 	/// </summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	public void FixtureRetrying(PlatformConfig config, int worker, string reason)
+	public void DeviceConfigRetrying(DeviceConfig config, int worker, string reason)
 	{
 		Log.Write(config, worker, $"retrying: {reason}");
-		ReportFixtureRetrying(config, worker, reason);
+		ReportDeviceConfigRetrying(config, worker, reason);
 	}
-
-	/// <summary>
-	/// Notes that one of a fixture's devices is being started again while the fixture is still
-	/// bringing its devices up, before any worker has been given one.
-	/// </summary>
-	/// <param name="config">The fixture.</param>
-	/// <param name="reason">Why the device is started again, ready to print.</param>
-	public void FixtureStartRetrying(PlatformConfig config, string reason)
-	{
-		Log.Write(config, $"retrying: {reason}");
-		ReportFixtureStartRetrying(config, reason);
-	}
-
-	/// <summary>Renders a fixture starting one of its devices again.</summary>
-	/// <param name="config">The fixture.</param>
-	/// <param name="reason">Why the device is started again, ready to print.</param>
-	protected virtual void ReportFixtureStartRetrying(PlatformConfig config, string reason) { }
 
 	/// <summary>Renders a worker being retried.</summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	protected virtual void ReportFixtureRetrying(PlatformConfig config, int worker, string reason) { }
+	protected virtual void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) { }
 
 	/// <summary>
 	/// Notes that a worker has taken a journey and is setting its device and the app up for it.
@@ -276,52 +280,52 @@ internal abstract class RunReporter(RunLog log)
 	/// theme, backend and app launch — so without this a worker reads as stuck on whatever it said
 	/// last.
 	/// </summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker that took the journey, 1-based.</param>
 	/// <param name="journeyName">The journey being prepared.</param>
-	public void JourneyStarting(PlatformConfig config, int worker, string journeyName)
+	public void JourneyStarting(DeviceConfig config, int worker, string journeyName)
 	{
 		Log.Write(config, worker, $"{journeyName} starting");
 		ReportJourneyStarting(config, worker, journeyName);
 	}
 
 	/// <summary>Renders a worker setting a journey up.</summary>
-	/// <param name="config">The fixture the worker belongs to.</param>
+	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker that took the journey, 1-based.</param>
 	/// <param name="journeyName">The journey being prepared.</param>
-	protected virtual void ReportJourneyStarting(PlatformConfig config, int worker, string journeyName) { }
+	protected virtual void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) { }
 
 	/// <summary>
-	/// Notes that one of a fixture's workers is gone for the rest of the run — its device would not
-	/// come up, or its session died more times than it may recover from. The fixture's other
+	/// Notes that one of a device config's workers is gone for the rest of the run — its device would not
+	/// come up, or its session died more times than it may recover from. The device config's other
 	/// workers take the journeys it would have run, so this does not fail the run by itself.
 	/// </summary>
-	/// <param name="config">The fixture the worker belonged to.</param>
+	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone, ready to print.</param>
-	public void WorkerLost(PlatformConfig config, int worker, string reason)
+	public void WorkerLost(DeviceConfig config, int worker, string reason)
 	{
 		Log.Write(config, worker, $"lost: {reason}");
 		ReportWorkerLost(config, worker, reason);
 	}
 
 	/// <summary>Renders a worker that is gone for the rest of the run.</summary>
-	/// <param name="config">The fixture the worker belonged to.</param>
+	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone, ready to print.</param>
-	protected virtual void ReportWorkerLost(PlatformConfig config, int worker, string reason) { }
+	protected virtual void ReportWorkerLost(DeviceConfig config, int worker, string reason) { }
 
 	/// <summary>
-	/// Takes a fixture's timing record once its last worker has finished, for the end-of-run report.
+	/// Takes a device config's timing record once its last worker has finished, for the end-of-run report.
 	/// </summary>
-	/// <param name="config">The fixture that finished.</param>
-	/// <param name="fixtureTimings">What its sessions recorded.</param>
-	public void FixtureFinished(PlatformConfig config, FixtureTimings fixtureTimings)
+	/// <param name="config">The device config whose part of the run finished.</param>
+	/// <param name="deviceConfigTimings">What its sessions recorded.</param>
+	public void DeviceConfigFinished(DeviceConfig config, DeviceConfigTimings deviceConfigTimings)
 	{
-		fixtureTimings.Finish();
+		deviceConfigTimings.Finish();
 		lock (Gate)
 		{
-			timings[config] = fixtureTimings;
+			timings[config] = deviceConfigTimings;
 		}
 	}
 
@@ -345,7 +349,7 @@ internal abstract class RunReporter(RunLog log)
 		Note("Stopping each journey at its next wait and closing its session. Press Ctrl+C again to quit now.");
 
 	/// <summary>
-	/// Runs the fixture fan-out inside whatever display this reporter keeps on screen for its
+	/// Runs the fan-out across device configs inside whatever display this reporter keeps on screen for its
 	/// duration.
 	/// </summary>
 	/// <param name="body">The fan-out to run.</param>
@@ -354,12 +358,12 @@ internal abstract class RunReporter(RunLog log)
 
 	/// <summary>
 	/// Prints the end-of-run summary: each failure's explanation, then the banner indexing the
-	/// failed journeys by fixture, then how long each fixture spent waiting on its devices, then where
-	/// the run log is, then the verdict as the last line.
+	/// failed journeys by device config, then how long the run spent waiting on each device config's devices, then
+	/// where the run log is, then the verdict as the last line.
 	/// </summary>
 	/// <returns>
 	/// The process exit code — <see cref="InterruptedExitCode"/> when the reader interrupted the run,
-	/// else 0 when everything passed, and 1 when a journey failed, a fixture was abandoned or a fault
+	/// else 0 when everything passed, and 1 when a journey failed, a device config's journeys were abandoned or a fault
 	/// cut the run short.
 	/// </returns>
 	public int Summarize()
@@ -370,9 +374,9 @@ internal abstract class RunReporter(RunLog log)
 		ReportTimings();
 		var journeys = results.Count == 1 ? "journey" : "journeys";
 		var abandoned =
-			skippedFixtures == 0 ? ""
-			: skippedFixtures == 1 ? " 1 fixture was abandoned."
-			: $" {skippedFixtures} fixtures were abandoned.";
+			skippedDeviceConfigs == 0 ? ""
+			: skippedDeviceConfigs == 1 ? " The journeys of 1 device config were abandoned."
+			: $" The journeys of {skippedDeviceConfigs} device configs were abandoned.";
 		AnsiConsole.MarkupLine(
 			$"[dim]Run log: {Markup.Escape(Log.FilePath)}[/]"
 				+ (Log.Failure is { } failure ? $" [yellow]({Markup.Escape(failure)})[/]" : string.Empty)
@@ -381,12 +385,12 @@ internal abstract class RunReporter(RunLog log)
 			interrupted ? $"[yellow]Interrupted after {results.Count} {journeys}, {failed.Count} of them failed.[/]"
 			: faulted
 				? $"[red]The run was cut short after {results.Count} {journeys}, {failed.Count} of them failed.[/]"
-			: failed.Count == 0 && skippedFixtures == 0 ? $"[green]All {results.Count} {journeys} passed.[/]"
+			: failed.Count == 0 && skippedDeviceConfigs == 0 ? $"[green]All {results.Count} {journeys} passed.[/]"
 			: $"[red]{failed.Count} of {results.Count} {journeys} failed.{abandoned}[/]"
 		);
 		var exitCode =
 			interrupted ? InterruptedExitCode
-			: !faulted && failed.Count == 0 && skippedFixtures == 0 ? 0
+			: !faulted && failed.Count == 0 && skippedDeviceConfigs == 0 ? 0
 			: 1;
 		Log.Write($"finished with exit code {exitCode}");
 		ReportRunFinished(exitCode);
@@ -413,14 +417,14 @@ internal abstract class RunReporter(RunLog log)
 	}
 
 	/// <summary>
-	/// Prints how long each fixture spent waiting on its devices. The lookup columns are the device's
+	/// Prints how long the run spent waiting on each device config's devices. The lookup columns are the device's
 	/// own speed, whatever the app was doing, so a device that has slowed shows there before it shows
-	/// as timeouts; the wait columns say how close the run came to the budget; and the fixture and run
-	/// times are what a fixture's device count is weighed against.
+	/// as timeouts; the wait columns say how close the run came to the budget; and the times of each device config's
+	/// part of the run and of the whole run are what the number of devices for a device config is weighed against.
 	/// </summary>
 	private void ReportTimings()
 	{
-		List<(string Fixture, int Journeys, FixtureTimings.Summary Figures, TimeSpan Budget)> rows;
+		List<(string Name, int Journeys, DeviceConfigTimings.Summary Figures, TimeSpan Budget)> rows;
 		lock (Gate)
 		{
 			rows =
@@ -428,13 +432,13 @@ internal abstract class RunReporter(RunLog log)
 				.. timings
 					.Select(entry =>
 						(
-							entry.Key.DeviceName,
+							entry.Key.Name,
 							results.Count(result => result.TestCase.Config == entry.Key),
 							entry.Value.Summarize(),
 							entry.Value.WaitBudget
 						)
 					)
-					.OrderBy(row => row.DeviceName, StringComparer.Ordinal),
+					.OrderBy(row => row.Name, StringComparer.Ordinal),
 			];
 		}
 
@@ -444,7 +448,7 @@ internal abstract class RunReporter(RunLog log)
 		}
 
 		var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey);
-		_ = table.AddColumn(new TableColumn("Fixture").NoWrap());
+		_ = table.AddColumn(new TableColumn("Device config").NoWrap());
 		foreach (
 			var header in new[]
 			{
@@ -462,7 +466,7 @@ internal abstract class RunReporter(RunLog log)
 			_ = table.AddColumn(new TableColumn(header).RightAligned().NoWrap());
 		}
 
-		foreach (var (fixture, journeys, figures, budget) in rows)
+		foreach (var (name, journeys, figures, budget) in rows)
 		{
 			var longestWait =
 				figures.Waits == 0
@@ -470,7 +474,7 @@ internal abstract class RunReporter(RunLog log)
 					: $"{Duration(figures.WaitMax)} {figures.LongestWaitKind.ToString().ToLowerInvariant()}"
 						+ $" ({Math.Round(figures.WaitMax / budget * 100)}% of budget)";
 			_ = table.AddRow(
-				Markup.Escape(fixture),
+				Markup.Escape(name),
 				journeys.ToString(CultureInfo.InvariantCulture),
 				Duration(figures.Elapsed),
 				Duration(figures.LookupMedian),

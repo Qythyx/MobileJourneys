@@ -70,17 +70,17 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 		WriteText(testStep, ArtifactNaming.ErrorTextFileName(testStep), content);
 
 	/// <inheritdoc/>
-	protected override IReadOnlyList<StoredFile> ListFiles(PlatformConfig config)
+	protected override IReadOnlyList<StoredFile> ListFiles(DeviceConfig config)
 	{
-		var platformDir = PlatformDir(config);
-		return !Directory.Exists(platformDir)
+		var path = DeviceConfigDir(config);
+		return !Directory.Exists(path)
 			? []
 			:
 			[
 				.. Directory
-					.EnumerateFiles(platformDir, "*", SearchOption.AllDirectories)
+					.EnumerateFiles(path, "*", SearchOption.AllDirectories)
 					.Select(path => new StoredFile(
-						Path.GetRelativePath(platformDir, Path.GetDirectoryName(path)!)
+						Path.GetRelativePath(path, Path.GetDirectoryName(path)!)
 							.Replace(Path.DirectorySeparatorChar, '/'),
 						Path.GetFileName(path)
 					))
@@ -89,7 +89,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	}
 
 	/// <inheritdoc/>
-	internal override bool HasFailureArtifacts(PlatformConfig config, JourneyDefinition journey) =>
+	internal override bool HasFailureArtifacts(DeviceConfig config, Journey journey) =>
 		journey.Containers.Any(container =>
 		{
 			var dir = ContainerDir(config, container);
@@ -120,7 +120,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	}
 
 	/// <inheritdoc/>
-	internal override void DeleteAllFailureArtifacts(PlatformConfig config, JourneyDefinition journey)
+	internal override void DeleteAllFailureArtifacts(DeviceConfig config, Journey journey)
 	{
 		foreach (var container in journey.Containers)
 		{
@@ -141,7 +141,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	}
 
 	/// <inheritdoc/>
-	internal override byte[]? ReadFile(PlatformConfig config, string container, string fileName)
+	internal override byte[]? ReadFile(DeviceConfig config, string container, string fileName)
 	{
 		var path = Path.Combine(ContainerDir(config, container), fileName);
 		return File.Exists(path) ? File.ReadAllBytes(path) : null;
@@ -151,11 +151,11 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	/// A token that changes whenever the file's contents change and is stable while they don't. Hashes
 	/// the file only when its size or modified time differs from the last time it was hashed.
 	/// </summary>
-	/// <param name="config">Platform fixture the file belongs to.</param>
-	/// <param name="container">'/'-separated container path relative to the platform folder.</param>
+	/// <param name="config">The device config the file belongs to.</param>
+	/// <param name="container">'/'-separated container path relative to the device config's folder.</param>
 	/// <param name="fileName">Filename within the container.</param>
 	/// <returns>The SHA-256 of the file's contents in lowercase hex, or an empty string when it is missing.</returns>
-	internal override string FileVersion(PlatformConfig config, string container, string fileName)
+	internal override string FileVersion(DeviceConfig config, string container, string fileName)
 	{
 		var file = new FileInfo(Path.Combine(ContainerDir(config, container), fileName));
 		if (!file.Exists)
@@ -179,7 +179,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	}
 
 	/// <inheritdoc/>
-	protected override void DeleteFile(PlatformConfig config, StoredFile file)
+	protected override void DeleteFile(DeviceConfig config, StoredFile file)
 	{
 		var path = Path.Combine(ContainerDir(config, file.Container), file.FileName);
 		if (!IsWithinRoot(path))
@@ -197,14 +197,14 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	}
 
 	/// <inheritdoc/>
-	protected override string GetArtifactLocation(PlatformConfig config, StoredFile file) =>
+	protected override string GetArtifactLocation(DeviceConfig config, StoredFile file) =>
 		Path.Combine(ContainerDir(config, file.Container), file.FileName);
 
 	/// <inheritdoc/>
-	protected override void DeleteEmptyContainers(PlatformConfig config)
+	protected override void DeleteEmptyContainers(DeviceConfig config)
 	{
-		var platformDir = PlatformDir(config);
-		if (!Directory.Exists(platformDir))
+		var path = DeviceConfigDir(config);
+		if (!Directory.Exists(path))
 		{
 			return;
 		}
@@ -212,7 +212,7 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 		// Deepest-first so a directory whose only content was empty subdirectories is itself removed.
 		foreach (
 			var dir in Directory
-				.GetDirectories(platformDir, "*", SearchOption.AllDirectories)
+				.GetDirectories(path, "*", SearchOption.AllDirectories)
 				.OrderByDescending(static d => d.Length)
 		)
 		{
@@ -237,10 +237,10 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 		File.WriteAllText(Path.Combine(dir, fileName), content);
 	}
 
-	private string PlatformDir(PlatformConfig config) => Path.Combine(RootDir, config.DeviceName);
+	private string DeviceConfigDir(DeviceConfig config) => Path.Combine(RootDir, config.Name);
 
-	private string ContainerDir(PlatformConfig config, string container) =>
-		Path.Combine(PlatformDir(config), container.Replace('/', Path.DirectorySeparatorChar));
+	private string ContainerDir(DeviceConfig config, string container) =>
+		Path.Combine(DeviceConfigDir(config), container.Replace('/', Path.DirectorySeparatorChar));
 
 	/// <summary>Returns whether the resolved path stays inside <see cref="RootDir"/> — a guard against a
 	/// crafted container/filename escaping the screenshots tree via <c>..</c> or an absolute segment.</summary>

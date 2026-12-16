@@ -80,7 +80,7 @@ internal static class JourneyRunner
 			var testStep = new TestStep(
 				driver.Config,
 				journey.ContainerForStep(number),
-				JourneyDefinition.FormatStepName(number, name),
+				Journey.FormatStepName(number, name),
 				journey.Name
 			);
 			var stepPassed = true;
@@ -199,7 +199,7 @@ internal static class JourneyRunner
 					"App process is not running. No crash log found on device.\n\n"
 					+ "Diagnostics:\n"
 					+ $"- Platform: {driver.Config.Platform}\n"
-					+ $"- Device: {driver.Config.DeviceName} ({driver.GetDeviceId()})\n"
+					+ $"- Device: {driver.Config.Name} ({driver.GetDeviceId()})\n"
 					+ "- crash.log: not found via 'adb shell run-as' (check test output for stderr)\n"
 					+ "- logcat: no relevant crash output found\n"
 					+ $"- Original exception: {ex.GetType().Name}: {ex.Message}"

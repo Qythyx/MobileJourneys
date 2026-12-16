@@ -68,7 +68,7 @@ internal static class InteractiveMenu
 	private static string Describe(Choice choice) =>
 		choice switch
 		{
-			Choice.RunAll => "Run every journey on every fixture",
+			Choice.RunAll => "Run every journey for every device config",
 			Choice.RunSome => "Pick journeys to run",
 			Choice.RerunFailed => "Rerun the journeys that have failure artifacts on disk",
 			Choice.Review => "Review screenshots in the browser",

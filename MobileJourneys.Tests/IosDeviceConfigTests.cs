@@ -1,11 +1,11 @@
+using System.Drawing;
 using AwesomeAssertions;
 using NUnit.Framework;
-using System.Drawing;
 
 namespace MobileJourneys.Tests;
 
 [TestFixture]
-public sealed class IosPlatformConfigTests
+public sealed class IosDeviceConfigTests
 {
 	[TestCase(SystemFontSize.ExtraSmall, "extra-small")]
 	[TestCase(SystemFontSize.Small, "small")]
@@ -20,12 +20,12 @@ public sealed class IosPlatformConfigTests
 	[TestCase(SystemFontSize.AccessibilityExtraExtraLarge, "accessibility-extra-extra-large")]
 	[TestCase(SystemFontSize.AccessibilityExtraExtraExtraLarge, "accessibility-extra-extra-extra-large")]
 	public void ToIosContentSizeMapsEveryEnumValue(SystemFontSize size, string expected) =>
-		IosPlatformConfig.ToIosContentSize(size).Should().Be(expected);
+		IosDeviceConfig.ToIosContentSize(size).Should().Be(expected);
 
 	[Test]
 	public void ToIosContentSizeThrowsForUndefinedEnumValue() =>
 		_ = FluentActions
-			.Invoking(() => IosPlatformConfig.ToIosContentSize((SystemFontSize)999))
+			.Invoking(() => IosDeviceConfig.ToIosContentSize((SystemFontSize)999))
 			.Should()
 			.Throw<ArgumentOutOfRangeException>();
 
@@ -34,7 +34,7 @@ public sealed class IosPlatformConfigTests
 	{
 		using var temp = new TempContainer();
 
-		_ = IosPlatformConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
+		_ = IosDeviceConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
 	}
 
 	[Test]
@@ -43,7 +43,7 @@ public sealed class IosPlatformConfigTests
 		using var temp = new TempContainer();
 		var logPath = temp.WriteCrashLog(string.Empty);
 
-		_ = IosPlatformConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
+		_ = IosDeviceConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
 		_ = File.Exists(logPath).Should().BeFalse("the log file is consumed even when empty");
 	}
 
@@ -53,7 +53,7 @@ public sealed class IosPlatformConfigTests
 		using var temp = new TempContainer();
 		var logPath = temp.WriteCrashLog("   \n\t  \n");
 
-		_ = IosPlatformConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
+		_ = IosDeviceConfig.ReadCrashLogAt(temp.Path).Should().BeNull();
 		_ = File.Exists(logPath).Should().BeFalse();
 	}
 
@@ -63,7 +63,7 @@ public sealed class IosPlatformConfigTests
 		using var temp = new TempContainer();
 		var logPath = temp.WriteCrashLog("\n  fatal: NRE at Foo.Bar  \n");
 
-		var result = IosPlatformConfig.ReadCrashLogAt(temp.Path);
+		var result = IosDeviceConfig.ReadCrashLogAt(temp.Path);
 
 		_ = result.Should().Be("fatal: NRE at Foo.Bar");
 		_ = File.Exists(logPath).Should().BeFalse("the log is removed after being read");
@@ -91,28 +91,28 @@ public sealed class IosPlatformConfigTests
 	[Test]
 	public void ParseSimulatorRuntimePicksTheRuntimeMatchingThePlatformVersion()
 	{
-		var runtime = IosPlatformConfig.ParseSimulatorRuntime(SimctlList, "26.2");
+		var runtime = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "26.2");
 
 		_ = runtime.Should().NotBeNull();
 		_ = runtime.Id.Should().Be("com.apple.CoreSimulator.SimRuntime.iOS-26-2");
 		_ = runtime
 			.ByName["iPhone 17 Pro"]
 			.Should()
-			.Be(new IosPlatformConfig.Simulator("BBBB", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"));
+			.Be(new IosDeviceConfig.Simulator("BBBB", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"));
 		_ = runtime.ByName["iPhone 17 Pro · worker 2"].Udid.Should().Be("CCCC");
 	}
 
 	[Test]
 	public void ParseSimulatorRuntimeSkipsUnavailableDevices() =>
-		_ = IosPlatformConfig.ParseSimulatorRuntime(SimctlList, "26.2")!.ByName.Should().NotContainKey("Broken");
+		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "26.2")!.ByName.Should().NotContainKey("Broken");
 
 	[Test]
 	public void ParseSimulatorRuntimeReturnsNullForAnAbsentRuntime() =>
-		_ = IosPlatformConfig.ParseSimulatorRuntime(SimctlList, "18.0").Should().BeNull();
+		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "18.0").Should().BeNull();
 
 	[Test]
 	public void WorkerSimulatorNameDerivesFromTheBaseDevice() =>
-		_ = IosPlatformConfig.WorkerSimulatorName("iPhone 17 Pro", 2).Should().Be("iPhone 17 Pro · worker 2");
+		_ = IosDeviceConfig.WorkerSimulatorName("iPhone 17 Pro", 2).Should().Be("iPhone 17 Pro · worker 2");
 
 	// The banner's rows and scale are an iPhone 18 Pro's, whose captures show the icon at x 66-180 and the text from x 218.
 	[TestCase(3.0, 57, 132)]
@@ -124,7 +124,7 @@ public sealed class IosPlatformConfigTests
 		int width
 	) =>
 		_ = (
-			TestFixtures.Ios with
+			TestDeviceConfigs.Ios with
 			{
 				NotificationBannerTop = 176,
 				NotificationBannerBottom = 412,
@@ -137,7 +137,7 @@ public sealed class IosPlatformConfigTests
 
 	[Test]
 	public void GetNotificationBannerMasksLeavesTheAppIconInUnlessAsked() =>
-		_ = TestFixtures.Ios.GetNotificationBannerMasks(3).Should().BeEmpty();
+		_ = TestDeviceConfigs.Ios.GetNotificationBannerMasks(3).Should().BeEmpty();
 
 	private sealed class TempContainer : IDisposable
 	{
