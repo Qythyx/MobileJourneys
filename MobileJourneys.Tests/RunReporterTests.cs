@@ -51,7 +51,7 @@ public sealed class RunReporterTests
 		using var log = new TestRunLog();
 		var reporter = new ConsoleReporter(log.Log);
 
-		reporter.DeviceConfigRetrying(TestDeviceConfigs.Android, 1, "its device stopped responding");
+		reporter.WorkerRetrying(TestDeviceConfigs.Android, 1, "its device stopped responding");
 
 		_ = log.Text.Should().Contain("retrying: its device stopped responding");
 	}

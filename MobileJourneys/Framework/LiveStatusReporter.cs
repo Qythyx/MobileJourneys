@@ -31,10 +31,10 @@ internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLo
 		table.JourneyDone(result.TestCase.Config, result.Passed);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigReady(DeviceConfig config, int worker) => table.Ready(config, worker);
+	protected override void ReportWorkerReady(DeviceConfig config, int worker) => table.Ready(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) =>
+	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) =>
 		table.Retrying(config, worker, reason);
 
 	/// <inheritdoc/>

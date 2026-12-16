@@ -91,14 +91,11 @@ internal sealed class RerunConsole(FrameworkConfig config)
 
 		switch (type)
 		{
-			case "device-config-ready":
+			case "worker-ready":
 				current.Ready(deviceConfig, Number(root, "worker"));
 				return;
-			case "device-config-retrying":
+			case "worker-retrying":
 				current.Retrying(deviceConfig, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
-				return;
-			case "device-config-start-retrying":
-				current.StartRetrying(deviceConfig, Text(root, "reason") ?? string.Empty);
 				return;
 			case "journey-starting":
 				current.Preparing(deviceConfig, Number(root, "worker"), Text(root, "journey") ?? string.Empty);

@@ -2223,11 +2223,10 @@
 							Object.assign(deviceConfigProgress(f.config), { journeysTotal: f.journeys, stepsTotal: f.steps });
 						}
 						break;
-					case "device-config-ready":
+					case "worker-ready":
 						deviceConfigProgress(ev.config).ready = true;
 						break;
-					case "device-config-retrying":
-					case "device-config-start-retrying":
+					case "worker-retrying":
 						deviceConfigProgress(ev.config).retryReason = ev.reason;
 						break;
 					case "device-config-skipped":
@@ -2309,7 +2308,7 @@
 				if (run.output) { parts.push(`-- process output (exit code ${run.exitCode}) --\n${run.output.join("\n")}`); }
 				if (run.log) { parts.push(`Run log: ${run.log}`); }
 				const heading = run.skipped.length > 0
-					? `${run.description} — ${plural(run.skipped.length, "device")} skipped`
+					? `${run.description} — journeys skipped on ${plural(run.skipped.length, "device")}`
 					: `${run.description} — exit code ${run.exitCode}`;
 				const runner = $("#runner");
 				runner.querySelector("b").textContent = heading;

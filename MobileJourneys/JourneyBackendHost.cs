@@ -13,11 +13,11 @@ namespace MobileJourneys;
 /// payload-agnostic — commands are queued and served as opaque JSON.
 /// </para>
 /// </summary>
-/// <param name="configPath">
-/// Path the app reads its start-up device state from, without a leading slash.
+/// <param name="startStatePath">
+/// Path the app reads the journey's start state from, without a leading slash.
 /// </param>
 /// <param name="commandsPath">Path the app collects queued commands from, without a leading slash.</param>
-public abstract class JourneyBackendHost(string configPath, string commandsPath) : IDisposable
+public abstract class JourneyBackendHost(string startStatePath, string commandsPath) : IDisposable
 {
 	private readonly HttpListener _listener = new();
 	private readonly CancellationTokenSource _stopping = new();
@@ -34,8 +34,8 @@ public abstract class JourneyBackendHost(string configPath, string commandsPath)
 	/// </summary>
 	public string BaseUrl => $"http://127.0.0.1:{Port}";
 
-	/// <summary>The device state the app adopts at start-up, serialized.</summary>
-	public string ControlConfig { get; set; } = "{}";
+	/// <summary>The state the app starts the journey in, serialized.</summary>
+	public string StartState { get; set; } = "{}";
 
 	/// <summary>Cancelled when the host is disposed, for a route that deliberately never answers.</summary>
 	protected CancellationToken Stopping => _stopping.Token;
@@ -169,9 +169,9 @@ public abstract class JourneyBackendHost(string configPath, string commandsPath)
 
 	private async Task<bool> TryHandleControlAsync(HttpListenerContext context, string path)
 	{
-		if (path == configPath)
+		if (path == startStatePath)
 		{
-			await WriteJsonAsync(context.Response, HttpStatusCode.OK, ControlConfig).ConfigureAwait(false);
+			await WriteJsonAsync(context.Response, HttpStatusCode.OK, StartState).ConfigureAwait(false);
 			return true;
 		}
 

@@ -4,8 +4,8 @@ namespace MobileJourneys;
 /// The root of a tree of journeys sharing one mock scenario and initial screen. It holds the scenario, the
 /// initial-screen expectations and the steps every journey of the tree shares; its <see cref="Branch"/>
 /// children hold steps shared by several journeys, and a childless branch the steps of one journey. A
-/// definition with no children is itself one journey. Runs on phones that don't fold; a
-/// <see cref="FoldableJourneyDefinition"/> runs on phones that fold.
+/// definition with no children is itself one journey. Its journeys run on phones that don't fold, unless it is a
+/// <see cref="FoldableJourneyDefinition"/>.
 /// </summary>
 /// <param name="scenario">The mock backend configuration for every journey in the tree.</param>
 /// <param name="initialExpect">Expectations for the initial screen before any steps execute.</param>
@@ -22,7 +22,7 @@ public class JourneyDefinition(
 	Branch[] children,
 	string[] initialMaskElements,
 	string name
-) : Branch(name, steps, children)
+) : Branch(steps, children, name)
 {
 	/// <summary>The mock backend configuration for every journey in the tree.</summary>
 	public IJourneyEnvironment Scenario { get; } = scenario;
@@ -45,7 +45,6 @@ public class JourneyDefinition(
 	/// has no children. Each journey's steps are the concatenation of every node's steps along the root→leaf
 	/// path, and each step's screenshot container is the folder path of the node that owns it.
 	/// </summary>
-	/// <exception cref="ArgumentException">A branch below the root has neither steps nor children.</exception>
 	internal IEnumerable<Journey> Flatten()
 	{
 		if (Children.Length == 0)

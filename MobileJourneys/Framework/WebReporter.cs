@@ -48,22 +48,22 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigReady(DeviceConfig config, int worker) =>
+	protected override void ReportWorkerReady(DeviceConfig config, int worker) =>
 		Post(
 			new
 			{
-				type = "device-config-ready",
+				type = "worker-ready",
 				config = config.Name,
 				worker,
 			}
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) =>
+	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) =>
 		Post(
 			new
 			{
-				type = "device-config-retrying",
+				type = "worker-retrying",
 				config = config.Name,
 				worker,
 				reason,

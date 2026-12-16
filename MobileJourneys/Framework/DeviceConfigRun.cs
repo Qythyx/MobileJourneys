@@ -10,20 +10,24 @@ namespace MobileJourneys.Framework;
 /// <param name="cases">The journeys selected for it.</param>
 internal sealed class DeviceConfigRun(DeviceConfig config, IReadOnlyList<TestCase> cases)
 {
+	private readonly ConcurrentQueue<WorkerLoss> losses = new();
+
 	/// <summary>The device config.</summary>
 	public DeviceConfig Config { get; } = config;
 
 	/// <summary>Its journeys that no worker has taken yet, shared by its workers.</summary>
 	public ConcurrentQueue<TestCase> WaitingJourneys { get; } = new(cases);
 
-	/// <summary>
-	/// Its timing record, which <see cref="DeviceAllocator"/> starts when its first device starts;
-	/// <c>null</c> until then.
-	/// </summary>
-	public DeviceConfigTimings? Timings { get; set; }
+	/// <summary>Its timing record, whose clock starts with its first device.</summary>
+	public DeviceConfigTimings Timings { get; } = new(config.WaitBudget);
 
-	/// <summary>Its workers that were lost, in the order they were, as <see cref="DeviceAllocator"/> records them.</summary>
-	public List<WorkerLoss> Losses { get; } = [];
+	/// <summary>Its workers that were lost, in the order they were.</summary>
+	public IReadOnlyCollection<WorkerLoss> Losses => losses;
+
+	/// <summary>Records that one of its workers was lost for the rest of the run. May be called from any thread.</summary>
+	/// <param name="worker">The worker's 1-based index.</param>
+	/// <param name="reason">What happened, ready to print.</param>
+	public void RecordLoss(int worker, string reason) => losses.Enqueue(new WorkerLoss(worker, reason));
 }
 
 /// <summary>Why a worker was lost for the rest of the run.</summary>

@@ -9,7 +9,7 @@ namespace MobileJourneys.Tests;
 /// and construction-time validation of the tree shape.
 /// </summary>
 [TestFixture]
-public sealed class JourneyTreeTests
+public sealed class JourneyDefinitionTests
 {
 	private static readonly TestJourneyEnvironment Env = new();
 

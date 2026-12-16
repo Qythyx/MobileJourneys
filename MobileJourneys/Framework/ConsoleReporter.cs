@@ -49,7 +49,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason)
+	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason)
 	{
 		lock (Gate)
 		{

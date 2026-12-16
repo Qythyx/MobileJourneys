@@ -2,28 +2,37 @@ namespace MobileJourneys;
 
 /// <summary>
 /// A journey as it runs: the steps along the path from a <see cref="JourneyDefinition"/> to one of its leaves,
-/// each producing a screenshot baseline. Made by <see cref="JourneyDefinition.Flatten"/>.
+/// each producing a screenshot baseline.
 /// </summary>
-/// <param name="root">The definition the journey is flattened from.</param>
-/// <param name="name">The journey's name: its leaf's, or the root's for a root without children.</param>
-/// <param name="steps">The steps along the path from the root to the leaf.</param>
-/// <param name="stepContainers">The screenshot folder of each step, the initial screenshot first.</param>
-public sealed class Journey(JourneyDefinition root, string name, JourneyStep[] steps, string[] stepContainers)
+public sealed class Journey
 {
+	/// <summary>Creates a journey flattened from a definition.</summary>
+	/// <param name="root">The definition the journey is flattened from.</param>
+	/// <param name="name">The journey's name: its leaf's, or the root's for a root without children.</param>
+	/// <param name="steps">The steps along the path from the root to the leaf.</param>
+	/// <param name="stepContainers">The screenshot folder of each step, the initial screenshot first.</param>
+	internal Journey(JourneyDefinition root, string name, JourneyStep[] steps, string[] stepContainers)
+	{
+		Root = root;
+		Name = name;
+		Steps = steps;
+		StepContainers = stepContainers;
+	}
+
 	/// <summary>The definition this journey is flattened from, which holds its scenario and initial screen.</summary>
-	public JourneyDefinition Root { get; } = root;
+	public JourneyDefinition Root { get; }
 
 	/// <summary>The journey's name, unique within the suite.</summary>
-	public string Name { get; } = name;
+	public string Name { get; }
 
 	/// <summary>The steps along the path from the root to the leaf.</summary>
-	public JourneyStep[] Steps { get; } = steps;
+	public JourneyStep[] Steps { get; }
 
 	/// <summary>
 	/// Per-step screenshot container paths ('/'-separated, relative to the device config's folder), one entry per step
 	/// including the initial screenshot.
 	/// </summary>
-	internal string[] StepContainers { get; } = stepContainers;
+	internal string[] StepContainers { get; }
 
 	/// <summary>
 	/// Step name for the initial screenshot, derived from the first expectation.
@@ -38,7 +47,7 @@ public sealed class Journey(JourneyDefinition root, string name, JourneyStep[] s
 	internal IEnumerable<string> Containers => StepContainers.Distinct();
 
 	/// <summary>
-	/// Whether the journey runs on a device: one from a <see cref="FoldableJourneyDefinition"/> runs only on a phone
+	/// Checks whether the journey runs on a device: one from a <see cref="FoldableJourneyDefinition"/> runs only on a phone
 	/// that folds, and any other only on one that doesn't.
 	/// </summary>
 	/// <param name="deviceFolds">Whether the device folds.</param>
@@ -49,8 +58,8 @@ public sealed class Journey(JourneyDefinition root, string name, JourneyStep[] s
 
 	/// <summary>
 	/// Yields the container path and baseline filename stem (without extension) for every step that runs on a
-	/// device, in order. A step that doesn't run there keeps its number, so the steps after it have the same
-	/// names on every device.
+	/// device, in order. A step that doesn't run there has no number, so the steps after it are numbered on from
+	/// the step before it.
 	/// </summary>
 	/// <param name="deviceFolds">Whether the device folds.</param>
 	public IEnumerable<(string Container, string StepName)> ExpectedStepLocations(bool deviceFolds)

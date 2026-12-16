@@ -13,7 +13,7 @@ namespace MobileJourneys;
 /// <summary>
 /// A kind of simulator or emulator the test suite runs against, and how to start and set it up. Concrete subclasses are
 /// <see cref="IosDeviceConfig"/> and <see cref="AndroidDeviceConfig"/>; consumers
-/// build the instances they need, each on its own device, with the system theme and app locale it runs in.
+/// build the instances they need, each with the system theme and app locale its devices run in.
 /// </summary>
 /// <param name="PlatformVersion">The OS version, e.g., "26.2" for iOS, "15" for Android.</param>
 /// <param name="Name">
@@ -77,9 +77,7 @@ public abstract record DeviceConfig(
 	internal virtual string DeviceKey => Name;
 
 	/// <summary>
-	/// Whether the phone this device config describes folds. Only the journeys of a
-	/// <see cref="FoldableJourneyDefinition"/> run on the devices of such a device config, and the others run only on
-	/// phones that don't fold.
+	/// Whether the phone this device config describes folds.
 	/// </summary>
 	public bool IsFoldable { get; init; }
 
@@ -434,19 +432,19 @@ public abstract record DeviceConfig(
 
 	#endregion System state setup
 
-	#region Dependency verification
+	#region Host tools
 
 	internal abstract void VerifyDependencies();
 
 	/// <summary>
-	/// Builds the tools this device config's devices need on the Mac, before any device of the run starts. Does nothing
-	/// for a device config whose devices need none.
+	/// Builds the tools this device config's devices need on the Mac. Does nothing for a device config whose devices
+	/// need none.
 	/// </summary>
 	/// <param name="log">The run's log, told what was built.</param>
-	/// <exception cref="InvalidOperationException">A tool could not be built, which ends the run.</exception>
+	/// <exception cref="InvalidOperationException">A tool could not be built.</exception>
 	internal virtual void BuildHostTools(RunLog log) { }
 
-	#endregion Dependency verification
+	#endregion Host tools
 
 	#region Stale process cleanup
 

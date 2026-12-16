@@ -33,8 +33,8 @@ public sealed record FrameworkConfig(
 	/// devices sit idle. Journeys with the same number of steps keep the order they were given in.
 	/// Validated at construction to have distinct names — journey names key test identity,
 	/// artifact attribution, and the screenshot folder layout — and, when one of the device configs describes a
-	/// phone that folds, to include a journey of a <see cref="FoldableJourneyDefinition"/>, and the
-	/// other way round.
+	/// phone that folds, to include a journey of a <see cref="FoldableJourneyDefinition"/>, and, when one of the
+	/// journeys comes from a <see cref="FoldableJourneyDefinition"/>, to include a device config whose phone folds.
 	/// </summary>
 	public IReadOnlyList<Journey> Journeys { get; } =
 	[
@@ -48,7 +48,7 @@ public sealed record FrameworkConfig(
 	];
 
 	/// <summary>
-	/// The device configs the suite runs against. Validated at construction so that no two device configs have
+	/// The device configs the suite runs against. Validated at construction so that no two device configs share
 	/// a <see cref="DeviceConfig.Name"/> or a device.
 	/// </summary>
 	public IReadOnlyList<DeviceConfig> DeviceConfigs { get; } =
@@ -60,7 +60,7 @@ public sealed record FrameworkConfig(
 				nameof(DeviceConfigs)
 			),
 			static config => config.DeviceKey,
-			"Each device config needs devices of its own, because every device config's devices run at the same time",
+			"Each device config needs devices of its own, because device configs' devices can run at the same time",
 			nameof(DeviceConfigs)
 		);
 

@@ -24,7 +24,7 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 	/// <summary>The count columns, which are never wider than their headers.</summary>
 	private static readonly string[] CountHeaders = ["Total", "Done", "Left", "Fail"];
 
-	/// <summary>Guards the rows against the threads the devices run on, and the server's request threads.</summary>
+	/// <summary>Guards the rows against the workers' threads, and the server's request threads.</summary>
 	private readonly Lock gate = new();
 
 	private readonly Dictionary<DeviceConfig, DeviceConfigProgress> rows = configs.ToDictionary(
@@ -48,8 +48,8 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 		public int Failed { get; set; }
 
 		/// <summary>
-		/// What each worker is doing, by index, as markup: every worker whose device is running, and every one that
-		/// was lost.
+		/// What each worker is doing, by index, as markup: every worker whose device is running, and every lost worker
+		/// whose index no later worker has taken.
 		/// </summary>
 		public Dictionary<int, string> Current { get; } = [];
 
@@ -159,7 +159,10 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 		string stepName
 	) => SetCurrent(config, worker, $"{AsName(journeyName)} [dim]{stepNumber}/{totalSteps}[/] {AsName(stepName)}");
 
-	/// <summary>Shows a worker as gone for the rest of the run, its line kept so the others do not move.</summary>
+	/// <summary>
+	/// Shows a worker as gone for the rest of the run, its line kept until a fresh device takes its index, so the
+	/// others do not move.
+	/// </summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone.</param>

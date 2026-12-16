@@ -5,7 +5,7 @@ namespace MobileJourneys.Tests;
 /// <summary>Device configs for tests whose subject does not depend on the device config's details.</summary>
 internal static class TestDeviceConfigs
 {
-	/// <summary>An Android device config on one device, light theme.</summary>
+	/// <summary>An Android device config, light theme.</summary>
 	public static readonly AndroidDeviceConfig Android = new(
 		"15",
 		"Pixel",
@@ -21,7 +21,7 @@ internal static class TestDeviceConfigs
 		0.005
 	);
 
-	/// <summary>An iOS device config on one device, light theme.</summary>
+	/// <summary>An iOS device config, light theme.</summary>
 	public static readonly IosDeviceConfig Ios = new(
 		"26.2",
 		"iPhone",

@@ -458,8 +458,10 @@ public static class SuiteRunner
 	/// <param name="reporter">Told what the worker is doing, and when it is lost.</param>
 	/// <param name="manager">Screenshot storage the drivers write through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <returns>Why the worker was lost, or <c>null</c> when it ran out of journeys or the run was interrupted.</returns>
-	private static WorkerLoss? RunWorkerOnNewDevice(
+	/// <returns>
+	/// Why the worker was lost, ready to print, or <c>null</c> when it ran out of journeys or the run was interrupted.
+	/// </returns>
+	private static string? RunWorkerOnNewDevice(
 		DeviceConfigRun configRun,
 		int worker,
 		FrameworkConfig.BackendSetup? backendSetup,
@@ -557,12 +559,12 @@ public static class SuiteRunner
 	}
 
 	/// <summary>
-	/// Words why a device config's journeys were abandoned from why its workers were lost: a lone worker's reason
-	/// stands on its own, and several are listed under the summary, each with its worker.
+	/// Explains why a device config's remaining journeys were abandoned, from the reasons its workers were lost: a
+	/// lone reason stands on its own, and several are listed under the summary in the order they happened.
 	/// </summary>
 	/// <param name="summary">What happened to the device config's part of the run as a whole.</param>
 	/// <param name="losses">Why each of its workers was lost, in the order they were.</param>
-	private static string Verdict(string summary, IReadOnlyList<WorkerLoss> losses) =>
+	private static string Verdict(string summary, IReadOnlyCollection<WorkerLoss> losses) =>
 		lost.Length == 1
 			? lost[0] ?? string.Empty
 			: $"{summary}:\n"
@@ -575,14 +577,15 @@ public static class SuiteRunner
 	/// <param name="reporter">Told when the session is ready to run journeys, or being retried.</param>
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <param name="loss">Why the session could not be opened with its backend; <c>null</c> on success.</param>
+	/// <param name="lossReason">Why the session could not be opened with its backend, ready to print; <c>null</c> on
+	/// success.</param>
 	/// <returns>The live session, or <c>null</c> when it could not be opened with its backend.</returns>
 	private static TestDriver? OpenSession(
 		Worker worker,
 		RunReporter reporter,
 		ScreenshotManager manager,
 		CancellationToken cancellationToken,
-		out WorkerLoss? loss
+		out string? lossReason
 	)
 	{
 		var driver = TryStartSession(worker, manager, reporter, cancellationToken, out failure);
@@ -614,7 +617,7 @@ public static class SuiteRunner
 			return null;
 		}
 
-		reporter.DeviceConfigReady(worker.Config, worker.Index);
+		reporter.WorkerReady(worker.Config, worker.Index);
 		return driver;
 
 		// Starts the app again after it looked crashed on startup. Returns why it would not run, ready
@@ -627,7 +630,7 @@ public static class SuiteRunner
 			{
 				// One crash is not yet the build's: an app can die once on a device that has only just
 				// booted and then run. A build that cannot start dies again.
-				reporter.DeviceConfigRetrying(
+				reporter.WorkerRetrying(
 					worker.Config,
 					worker.Index,
 					"the app crashed on startup, so it is started again"
@@ -672,7 +675,7 @@ public static class SuiteRunner
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="reporter">Told when an attempt failed and another is coming.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <param name="loss">Why every attempt failed; <c>null</c> on success.</param>
+	/// <param name="lossReason">Why every attempt failed, ready to print; <c>null</c> on success.</param>
 	/// <returns>The live session, or <c>null</c> when it could not be opened.</returns>
 	/// <exception cref="OperationCanceledException">The run was interrupted.</exception>
 	private static TestDriver? TryStartSession(
@@ -680,7 +683,7 @@ public static class SuiteRunner
 		ScreenshotManager manager,
 		RunReporter reporter,
 		CancellationToken cancellationToken,
-		out WorkerLoss? loss
+		out string? lossReason
 	)
 	{
 		error = string.Empty;
@@ -727,7 +730,7 @@ public static class SuiteRunner
 				// out its whole boot, minutes in which the worker would otherwise say nothing.
 				if (worker.Config.CanRestartDevice)
 				{
-					reporter.DeviceConfigRetrying(
+					reporter.WorkerRetrying(
 						worker.Config,
 						worker.Index,
 						readiness switch
@@ -823,7 +826,7 @@ public static class SuiteRunner
 					: $"no Appium session opened in {SessionStartAttempts} attempts: {failure}";
 			if (attempt < SessionStartAttempts)
 			{
-				reporter.DeviceConfigRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
+				reporter.WorkerRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
 			}
 		}
 
@@ -872,8 +875,8 @@ public static class SuiteRunner
 	/// <param name="reporter">Told each journey's outcome, and when the worker is lost.</param>
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
-	/// <returns>Why the worker was lost, or <c>null</c> when it drained the queue.</returns>
-	private static WorkerLoss? RunWorker(
+	/// <returns>Why the worker was lost, ready to print, or <c>null</c> when it drained the queue.</returns>
+	private static string? RunWorker(
 		Worker worker,
 		TestDriver driver,
 		ConcurrentQueue<TestCase> queue,
@@ -948,7 +951,7 @@ public static class SuiteRunner
 					freezesLeft--;
 				}
 
-				reporter.DeviceConfigRetrying(
+				reporter.WorkerRetrying(
 					worker.Config,
 					worker.Index,
 					frozen ? $"the app stopped responding under {testCase.Journey.Name}, so it runs again"

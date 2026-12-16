@@ -38,7 +38,7 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 
 	private readonly List<TimeSpan> waits = [];
 
-	private readonly Stopwatch stopwatch = Stopwatch.StartNew();
+	private readonly Stopwatch stopwatch = new();
 
 	private TimeSpan longestWait;
 
@@ -82,6 +82,9 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 			}
 		}
 	}
+
+	/// <summary>Starts the clock on the wall time of the device config's part of the run, as its first device starts.</summary>
+	public void Start() => stopwatch.Start();
 
 	/// <summary>
 	/// Stops the clock on the wall time of the device config's part of the run, once its last worker has finished.
@@ -129,7 +132,8 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 	/// <param name="LongestWaitKind">What the longest wait was for.</param>
 	/// <param name="WaitsTimedOut">How many waits ran out their budget.</param>
 	/// <param name="Elapsed">
-	/// The wall time of the device config's part of the run, from its devices starting to its last worker finishing.
+	/// The wall time of the device config's part of the run, from its first device starting to its last worker
+	/// finishing; zero when no device started.
 	/// </param>
 	public sealed record Summary(
 		int Lookups,

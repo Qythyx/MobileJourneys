@@ -12,14 +12,14 @@ namespace MobileJourneys.Framework;
 /// to the <see cref="RunLog"/> are the same either way and live here.
 /// </summary>
 /// <remarks>
-/// The devices run concurrently and report from different threads, so every write takes
+/// The workers run concurrently and report from different threads, so every write takes
 /// <see cref="Gate"/> — a line assembled from several coloured parts would otherwise interleave
-/// with another device's.
+/// with another worker's.
 /// </remarks>
 /// <param name="log">The run's log, which each reported event is also written to.</param>
 internal abstract class RunReporter(RunLog log)
 {
-	/// <summary>Serializes console writes and the shared tally across the threads the devices run on.</summary>
+	/// <summary>Serializes console writes and the shared tally across the workers' threads.</summary>
 	protected static readonly Lock Gate = new();
 
 	/// <summary>The exit code of a run the reader interrupted — the shell's own for a SIGINT.</summary>
@@ -217,23 +217,23 @@ internal abstract class RunReporter(RunLog log)
 	protected abstract void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason);
 
 	/// <summary>
-	/// Notes that one of a device config's devices is up and its journeys are about to start, and again each
-	/// time that worker's session is replaced. Devices start inside the display rather than before it,
+	/// Notes that a worker's device is up and its journeys are about to start, and again each time that worker's
+	/// session is replaced. Devices start inside the display rather than before it,
 	/// so without this a row would still read as starting until its first step finished — most of a
 	/// minute later.
 	/// </summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	public void DeviceConfigReady(DeviceConfig config, int worker)
+	public void WorkerReady(DeviceConfig config, int worker)
 	{
 		Log.Write(config, worker, "ready to run journeys");
-		ReportDeviceConfigReady(config, worker);
+		ReportWorkerReady(config, worker);
 	}
 
 	/// <summary>Renders a worker whose device is up, or whose session was replaced.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	protected virtual void ReportDeviceConfigReady(DeviceConfig config, int worker) { }
+	protected virtual void ReportWorkerReady(DeviceConfig config, int worker) { }
 
 	/// <summary>Notes that a device is being started for a new worker of a device config.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
@@ -262,17 +262,17 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	public void DeviceConfigRetrying(DeviceConfig config, int worker, string reason)
+	public void WorkerRetrying(DeviceConfig config, int worker, string reason)
 	{
 		Log.Write(config, worker, $"retrying: {reason}");
-		ReportDeviceConfigRetrying(config, worker, reason);
+		ReportWorkerRetrying(config, worker, reason);
 	}
 
 	/// <summary>Renders a worker being retried.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	protected virtual void ReportDeviceConfigRetrying(DeviceConfig config, int worker, string reason) { }
+	protected virtual void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) { }
 
 	/// <summary>
 	/// Notes that a worker has taken a journey and is setting its device and the app up for it.
@@ -420,7 +420,7 @@ internal abstract class RunReporter(RunLog log)
 	/// Prints how long the run spent waiting on each device config's devices. The lookup columns are the device's
 	/// own speed, whatever the app was doing, so a device that has slowed shows there before it shows
 	/// as timeouts; the wait columns say how close the run came to the budget; and the times of each device config's
-	/// part of the run and of the whole run are what the number of devices for a device config is weighed against.
+	/// part of the run and of the whole run are what the run's device limit is weighed against.
 	/// </summary>
 	private void ReportTimings()
 	{
