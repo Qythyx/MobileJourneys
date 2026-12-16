@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using MobileJourneys.Viewer;
 using OpenQA.Selenium;
@@ -330,28 +331,64 @@ public static class SuiteRunner
 		CancellationToken cancellationToken
 	)
 	{
-		// Each device config's part of the run brings its own devices up and then runs on them, all inside the
-		// reporter's display — so the table is on screen from the first moment, showing devices starting rather than
-		// leaving the reader watching a spinner until the slowest one is ready.
+		DeviceConfigRun[] configRuns =
+		[
+			.. config
+				.DeviceConfigs.Select(deviceConfig => new DeviceConfigRun(
+					deviceConfig,
+					[.. selected.Where(testCase => testCase.Config == deviceConfig)],
+					TimeProvider.System
+				))
+				.Where(configRun => !configRun.WaitingJourneys.IsEmpty),
+		];
+		var unfinishedRuns = new HashSet<DeviceConfigRun>(configRuns);
 		Exception? faultBeforeInterruption = null;
 		try
 		{
 			await reporter
-				.RunAsync(() =>
-					Task.WhenAll(
-						selected
-							.GroupBy(testCase => testCase.Config)
-							.Select(group =>
+				.RunAsync(async () =>
+				{
+					List<DeviceConfigRun> startableRuns = [];
+					foreach (var configRun in configRuns)
+					{
+						try
+						{
+							configRun.Config.StopRunningDevices(DeviceReadyTimeout, reporter.Log, cancellationToken);
+							startableRuns.Add(configRun);
+						}
+						catch (InvalidOperationException ex)
+						{
+							reporter.DeviceConfigSkipped(configRun.Config, configRun.WaitingJourneys.Count, ex.Message);
+						}
+					}
+
+					if (startableRuns.Count == 0)
+					{
+						return;
+					}
+
+					var allocator = new DeviceAllocator(config.DeviceLimit, startableRuns);
+					using var stopOnInterruption = cancellationToken.Register(allocator.StopAllocating);
+					var workers = new Dictionary<Task<string?>, (DeviceConfigRun ConfigRun, int Worker)>();
+
+					// The first worker that faulted, rethrown once every other worker has ended, so that none is left
+					// mid-cleanup.
+					Task<string?>? faultedWorker = null;
+					while (true)
+					{
+						while (allocator.TryAllocate(out var configRun, out var worker))
+						{
+							reporter.DeviceStarting(configRun.Config, worker);
+							workers.Add(
 								Task.Run(() =>
 								{
 									try
 									{
-										StartAndRunDeviceConfig(
-											group.Key,
-											[.. group],
+										return RunWorkerOnNewDevice(
+											configRun,
+											worker,
 											config.Backend,
 											config.PrepareDevice,
-											group.Key.WaitBudget,
 											appiumServerUrl,
 											reporter,
 											manager,
@@ -363,18 +400,74 @@ public static class SuiteRunner
 										_ = Interlocked.CompareExchange(ref faultBeforeInterruption, ex, null);
 										throw;
 									}
-								})
-							)
-					)
-				)
+								}),
+								(configRun, worker)
+							);
+						}
+
+						if (workers.Count == 0)
+						{
+							break;
+						}
+
+						var done = await Task.WhenAny(workers.Keys).ConfigureAwait(false);
+						_ = workers.Remove(done, out var ended);
+						if (!done.IsCompletedSuccessfully)
+						{
+							allocator.StopAllocating();
+							faultedWorker ??= done;
+						}
+						else
+						{
+							var lossReason = await done.ConfigureAwait(false);
+							if (faultedWorker is null && allocator.Release(ended.ConfigRun, ended.Worker, lossReason))
+							{
+								FinishRun(ended.ConfigRun);
+							}
+						}
+					}
+
+					if (faultedWorker is not null)
+					{
+						_ = await faultedWorker.ConfigureAwait(false);
+					}
+				})
 				.ConfigureAwait(false);
 		}
-		// While a device config's devices are still starting, its part of the run stops by throwing, and its journeys
-		// go unreported. A fault from before the interruption is still reported: the rest of the run is what hid it.
+		// Once the run is interrupted, what stops by throwing says nothing to report. A fault from before the
+		// interruption is still reported: the rest of the run is what hid it.
 		catch (Exception) when (cancellationToken.IsCancellationRequested && faultBeforeInterruption is null) { }
 		catch (Exception ex)
 		{
 			reporter.Fault(faultBeforeInterruption ?? ex);
+		}
+		finally
+		{
+			// The parts of the run that were skipped before any device started, that the interruption or a fault cut
+			// short, or that never got a device because of either.
+			foreach (var configRun in unfinishedRuns)
+			{
+				reporter.DeviceConfigFinished(configRun.Config, configRun.Timings);
+			}
+		}
+
+		void FinishRun(DeviceConfigRun configRun)
+		{
+			_ = unfinishedRuns.Remove(configRun);
+			if (!configRun.WaitingJourneys.IsEmpty && !cancellationToken.IsCancellationRequested)
+			{
+				reporter.DeviceConfigSkipped(
+					configRun.Config,
+					configRun.WaitingJourneys.Count,
+					"its workers were lost:\n"
+						+ string.Join(
+							'\n',
+							configRun.Losses.Select(static loss => $"worker {loss.Worker}: {loss.Reason}")
+						)
+				);
+			}
+
+			reporter.DeviceConfigFinished(configRun.Config, configRun.Timings);
 		}
 	}
 
@@ -472,103 +565,84 @@ public static class SuiteRunner
 		CancellationToken cancellationToken
 	)
 	{
-		// Started before the devices are, so the time of the device config's part of the run covers bringing them up:
-		// that is part of what a run with more devices per device config costs.
-		var timings = new DeviceConfigTimings(waitBudget);
+		var deviceConfig = configRun.Config;
+		string deviceId;
 		try
 		{
-			IReadOnlyList<string> deviceIds;
-			try
+			deviceId = deviceConfig.StartDevice(
+				worker,
+				DeviceReadyTimeout,
+				reason => reporter.WorkerRetrying(deviceConfig, worker, reason),
+				reporter.Log,
+				cancellationToken
+			);
+		}
+		catch (InvalidOperationException ex)
+		{
+			var reason = $"its device could not be started: {ex.Message}";
+			reporter.WorkerLost(deviceConfig, worker, reason);
+			return reason;
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			return null;
+		}
+
+		string? lossReason;
+		try
+		{
+			reporter.Log.Write(deviceConfig, worker, $"device {deviceId}");
+			var deviceWorker = new Worker(
+				deviceConfig,
+				worker,
+				deviceId,
+				backendSetup,
+				prepareDevice,
+				configRun.Timings,
+				appiumServerUrl
+			);
+			if (OpenSession(deviceWorker, reporter, manager, cancellationToken, out lossReason) is { } driver)
 			{
-				deviceIds = config.StartDevices(
-					DeviceReadyTimeout,
-					reason => reporter.DeviceConfigStartRetrying(config, reason),
-					reporter.Log,
+				lossReason = RunWorker(
+					deviceWorker,
+					driver,
+					configRun.WaitingJourneys,
+					reporter,
+					manager,
 					cancellationToken
 				);
 			}
-			catch (InvalidOperationException ex)
+			else if (cancellationToken.IsCancellationRequested)
 			{
-				reporter.DeviceConfigSkipped(config, cases.Count, $"its devices could not be started: {ex.Message}");
-				return;
+				// A worker that did not come up once the run was interrupted was stopped by it, and reporting that as
+				// a lost device would blame the device.
+				lossReason = null;
 			}
-
-			for (var index = 0; index < deviceIds.Count; index++)
+			else
 			{
-				reporter.Log.Write(config, index + 1, $"device {deviceIds[index]}");
-			}
-
-			var queue = new ConcurrentQueue<TestCase>(cases);
-			var started = 0;
-			var lost = new string?[deviceIds.Count];
-			// Each worker minds the token itself and closes its own session on the way out, so the device config's part
-			// of the run waits for all of them rather than leaving one mid-cleanup when the run is interrupted.
-			Task.WaitAll([
-				.. deviceIds.Select(
-					(deviceId, index) =>
-						Task.Run(() =>
-						{
-							var worker = new Worker(
-								config,
-								index + 1,
-								deviceId,
-								backendSetup,
-								prepareDevice,
-								timings,
-								appiumServerUrl
-							);
-							var driver = OpenSession(worker, reporter, manager, cancellationToken, out var failure);
-							if (driver is null)
-							{
-								// Once the run is interrupted, a worker that did not come up was stopped by it,
-								// and reporting that as a lost device would blame the device.
-								cancellationToken.ThrowIfCancellationRequested();
-								lost[index] = failure;
-								reporter.WorkerLost(config, worker.Index, failure);
-								return;
-							}
-
-							_ = Interlocked.Increment(ref started);
-							lost[index] = RunWorker(worker, driver, queue, reporter, manager, cancellationToken);
-						})
-				),
-			]);
-
-			if (cancellationToken.IsCancellationRequested)
-			{
-				return;
-			}
-
-			if (started == 0)
-			{
-				reporter.DeviceConfigSkipped(
-					config,
-					cases.Count,
-					Verdict("none of its devices could host the app", lost)
+				reporter.WorkerLost(
+					deviceConfig,
+					worker,
+					lossReason ?? throw new UnreachableException(nameof(lossReason))
 				);
 			}
-			else if (!queue.IsEmpty)
-			{
-				reporter.DeviceConfigSkipped(config, queue.Count, Verdict("every device it had was lost", lost));
-			}
+		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			lossReason = null;
 		}
 		finally
 		{
-			reporter.DeviceConfigFinished(config, timings);
+			deviceConfig.StopDevice(deviceId, reporter.Log);
 		}
-	}
 
-	/// <summary>
-	/// Explains why a device config's remaining journeys were abandoned, from the reasons its workers were lost: a
-	/// lone reason stands on its own, and several are listed under the summary in the order they happened.
-	/// </summary>
-	/// <param name="summary">What happened to the device config's part of the run as a whole.</param>
-	/// <param name="losses">Why each of its workers was lost, in the order they were.</param>
-	private static string Verdict(string summary, IReadOnlyCollection<WorkerLoss> losses) =>
-		lost.Length == 1
-			? lost[0] ?? string.Empty
-			: $"{summary}:\n"
-				+ string.Join('\n', lost.Select(static (reason, index) => $"worker {index + 1}: {reason}"));
+		if (lossReason is null && !cancellationToken.IsCancellationRequested)
+		{
+			reporter.WorkerFinished(deviceConfig, worker);
+		}
+
+		return lossReason;
+	}
 
 	/// <summary>
 	/// Opens a session on a worker's device with a backend of its own attached.
@@ -588,7 +662,7 @@ public static class SuiteRunner
 		out string? lossReason
 	)
 	{
-		var driver = TryStartSession(worker, manager, reporter, cancellationToken, out failure);
+		var driver = TryStartSession(worker, manager, reporter, cancellationToken, out lossReason);
 		if (driver is null)
 		{
 			return null;
@@ -597,7 +671,7 @@ public static class SuiteRunner
 		if (driver.IsAppCrashed() && StartCrashedApp() is { } appFailure)
 		{
 			CloseSession(driver, worker, reporter.Log, cancellationToken);
-			failure = appFailure;
+			lossReason = appFailure;
 			return null;
 		}
 
@@ -610,7 +684,7 @@ public static class SuiteRunner
 		catch (Exception ex)
 		{
 			reporter.Log.Write(worker.Config, worker.Index, $"its backend failed to start:\n{ex}");
-			failure = worker.Config.HasAdbServerStoppedSince(driver.AdbServerPid, reporter.Log)
+			lossReason = worker.Config.HasAdbServerStoppedSince(driver.AdbServerPid, reporter.Log)
 				? $"its backend failed to start because the adb server on this Mac was stopped while it was starting, {AdbServerStopExplanation}"
 				: $"its backend failed to start: {ex.Message}";
 			CloseSession(driver, worker, reporter.Log, cancellationToken);
@@ -686,7 +760,7 @@ public static class SuiteRunner
 		out string? lossReason
 	)
 	{
-		error = string.Empty;
+		lossReason = null;
 		Exception? lastDeviceFailure = null;
 		var restartTried = false;
 		var restarted = false;
@@ -773,7 +847,7 @@ public static class SuiteRunner
 			else if (readiness == DeviceConfig.DeviceReadiness.Faulty)
 			{
 				// A session would open on it, and every journey would then fail on what it shows.
-				error =
+				lossReason =
 					$"its device is faulty ({fault}), and {(restarted ? "restarting it did not fix that" : "it could not be restarted")}, so it is not fit to run on";
 				return null;
 			}
@@ -793,8 +867,10 @@ public static class SuiteRunner
 						// Not adbServerPid: the server may have been stopped and started again while the
 						// run waited for the device, and the session opened through the one running now.
 						AdbServerPid = worker.Config.FindAdbServerPid(reporter.Log),
+						WriteToLog = text => reporter.Log.Write(worker.Config, worker.Index, text),
 					};
 					reporter.Log.Write(worker.Config, worker.Index, $"Appium session {driver.App.SessionId} open");
+					lossReason = null;
 					return driver;
 				}
 				catch (Exception ex)
@@ -820,7 +896,7 @@ public static class SuiteRunner
 				}
 			}
 
-			error =
+			lossReason =
 				restarted && lastDeviceFailure is not null
 					? $"no Appium session opened in {SessionStartAttempts} attempts, even on a freshly restarted device, so the device is not fit to run on: {failure}"
 					: $"no Appium session opened in {SessionStartAttempts} attempts: {failure}";
@@ -938,10 +1014,10 @@ public static class SuiteRunner
 						recoveriesLeft--;
 					}
 
-					if (ReplaceSession(out var error) is not { } replacement)
+					if (ReplaceSession(out var lossReason) is not { } replacement)
 					{
 						queue.Enqueue(testCase);
-						return Lose($"its session died and would not reopen: {error}");
+						return Lose($"its session died and would not reopen: {lossReason}");
 					}
 
 					live = replacement;
@@ -1035,13 +1111,13 @@ public static class SuiteRunner
 
 		// Closes the dead session and opens another on the same device, with a new backend, since a
 		// backend bound to the device, such as through an adb port forward, does not outlive the adb
-		// server being stopped or the device restarting. Returns null, with the reason in error, when the
+		// server being stopped or the device restarting. Returns null, with the reason in lossReason, when the
 		// new session would not open or come up.
-		TestDriver? ReplaceSession(out string error)
+		TestDriver? ReplaceSession(out string? lossReason)
 		{
 			CloseSession(live, worker, reporter.Log, cancellationToken);
 			live = null;
-			if (OpenSession(worker, reporter, manager, cancellationToken, out error) is not { } replacement)
+			if (OpenSession(worker, reporter, manager, cancellationToken, out lossReason) is not { } replacement)
 			{
 				return null;
 			}

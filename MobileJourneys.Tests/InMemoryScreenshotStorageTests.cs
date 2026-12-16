@@ -18,8 +18,6 @@ public sealed class InMemoryScreenshotStorageTests
 
 	private static TestStep K(string journey, string step) => new(TestDeviceConfigs.Ios, journey, step, journey);
 
-	private static Journey J(string name) => new(new TestJourneyEnvironment(), [new TestExpectation()], [], [], name);
-
 	[Test]
 	public void WriteBaselineThenReadBaselineRoundTripsBytes()
 	{
@@ -91,10 +89,10 @@ public sealed class InMemoryScreenshotStorageTests
 		_storage.WriteFailScreenshot(K("JFail", "01 Step"), "CRASH", [0]);
 		_storage.WriteCrashLog(K("JCrash", "01 Step"), "boom");
 
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("JNew")).Should().BeTrue();
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("JDiff")).Should().BeTrue();
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("JFail")).Should().BeTrue();
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("JCrash")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("JNew")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("JDiff")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("JFail")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("JCrash")).Should().BeTrue();
 	}
 
 	[Test]
@@ -102,12 +100,12 @@ public sealed class InMemoryScreenshotStorageTests
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [0]);
 
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Journey")).Should().BeFalse();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Journey")).Should().BeFalse();
 	}
 
 	[Test]
 	public void HasFailureArtifactsFalseWhenJourneyMissing() =>
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Missing")).Should().BeFalse();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Missing")).Should().BeFalse();
 
 	[Test]
 	public void DeleteFailureArtifactsForStepRemovesAllFourKindsForOneStep()
@@ -147,7 +145,7 @@ public sealed class InMemoryScreenshotStorageTests
 		_storage.WriteFailScreenshot(K("Journey", "02 Step"), "CRASH", [0]);
 		_storage.WriteCrashLog(K("Journey", "02 Step"), "boom");
 
-		_storage.DeleteAllFailureArtifacts(TestDeviceConfigs.Ios, J("Journey"));
+		_storage.DeleteAllFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Journey"));
 
 		_ = _storage
 			.ListAllFiles(TestDeviceConfigs.Ios, "Journey")
@@ -158,8 +156,27 @@ public sealed class InMemoryScreenshotStorageTests
 	[Test]
 	public void HasFailureArtifactsDistinguishesJourneysSharingAContainer()
 	{
-		var aboutJourney = J("About") with { StepContainers = ["Home/Menu"] };
-		var contactJourney = J("ContactUs") with { StepContainers = ["Home/Menu"] };
+		var journeys = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation("Initial")],
+			[],
+			[
+				new Branch(
+					"Menu",
+					[TestJourneys.Step("OpenMenu")],
+					[
+						new Branch("About", [TestJourneys.Step("TapAbout")], []),
+						new Branch("ContactUs", [TestJourneys.Step("TapContact")], []),
+					]
+				),
+			],
+			[],
+			"Home"
+		)
+			.Flatten()
+			.ToList();
+		var aboutJourney = journeys[0];
+		var contactJourney = journeys[1];
 		_storage.WriteNewScreenshot(new(TestDeviceConfigs.Ios, "Home/Menu", "02 Step", "About"), [0]);
 
 		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, aboutJourney).Should().BeTrue();

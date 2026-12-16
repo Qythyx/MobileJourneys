@@ -64,14 +64,12 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 		public string Cell =>
 			Outcome
 			?? (
-				Current.Count == 1
-					? Current.Values.Single()
-					: string.Join(
-						'\n',
-						Current
-							.OrderBy(static line => line.Key)
-							.Select(static line => $"[dim]{line.Key}:[/] {line.Value}")
-					)
+				Current.Count == 0 ? AsPhase("waiting for a device…")
+				: Current.Count == 1 ? Current.Values.Single()
+				: string.Join(
+					'\n',
+					Current.OrderBy(static line => line.Key).Select(static line => $"[dim]{line.Key}:[/] {line.Value}")
+				)
 			);
 	}
 
@@ -126,7 +124,8 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 	/// <summary>Adds a line for a new worker of a device config, showing its device starting.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
-	public void DeviceStarting(DeviceConfig config, int worker) => throw new NotImplementedException();
+	public void DeviceStarting(DeviceConfig config, int worker) =>
+		SetCurrent(config, worker, AsPhase("starting the device…"));
 
 	/// <summary>
 	/// Removes the line of a worker that found no journeys left. A row left with no lines while its journeys are still
@@ -134,7 +133,16 @@ internal sealed class DeviceConfigStatusTable(IEnumerable<(DeviceConfig Config, 
 	/// </summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
-	public void WorkerFinished(DeviceConfig config, int worker) => throw new NotImplementedException();
+	public void WorkerFinished(DeviceConfig config, int worker)
+	{
+		lock (gate)
+		{
+			if (rows.TryGetValue(config, out var row))
+			{
+				_ = row.Current.Remove(worker);
+			}
+		}
+	}
 
 	/// <summary>Shows a worker as trying its session again.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>

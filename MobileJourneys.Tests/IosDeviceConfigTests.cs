@@ -91,7 +91,7 @@ public sealed class IosDeviceConfigTests
 	[Test]
 	public void ParseSimulatorRuntimePicksTheRuntimeMatchingThePlatformVersion()
 	{
-		var runtime = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "26.2");
+		var runtime = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "26.2", "iPhone 17 Pro");
 
 		_ = runtime.Should().NotBeNull();
 		_ = runtime.Id.Should().Be("com.apple.CoreSimulator.SimRuntime.iOS-26-2");
@@ -104,15 +104,39 @@ public sealed class IosDeviceConfigTests
 
 	[Test]
 	public void ParseSimulatorRuntimeSkipsUnavailableDevices() =>
-		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "26.2")!.ByName.Should().NotContainKey("Broken");
+		_ = IosDeviceConfig
+			.ParseSimulatorRuntime(SimctlList, "26.2", "iPhone 17 Pro")!
+			.ByName.Should()
+			.NotContainKey("Broken");
 
 	[Test]
 	public void ParseSimulatorRuntimeReturnsNullForAnAbsentRuntime() =>
-		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "18.0").Should().BeNull();
+		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "18.0", "iPhone 17 Pro").Should().BeNull();
 
 	[Test]
 	public void WorkerSimulatorNameDerivesFromTheBaseDevice() =>
 		_ = IosDeviceConfig.WorkerSimulatorName("iPhone 17 Pro", 2).Should().Be("iPhone 17 Pro · worker 2");
+
+	[Test]
+	public void BootedSimulatorsOfListsTheConfigsSimulatorAndItsWorkerCopies() =>
+		_ = IosDeviceConfig
+			.BootedSimulatorsOf(
+				"""
+				{
+				  "devices" : {
+				    "com.apple.CoreSimulator.SimRuntime.iOS-26-2" : [
+				      { "udid" : "AAAA", "name" : "iPhone 17 Pro", "state" : "Booted", "isAvailable" : true },
+				      { "udid" : "BBBB", "name" : "iPhone 17 Pro · worker 2", "state" : "Booted", "isAvailable" : true },
+				      { "udid" : "CCCC", "name" : "iPhone 17 Pro · worker 3", "state" : "Shutdown", "isAvailable" : true },
+				      { "udid" : "DDDD", "name" : "iPhone 17", "state" : "Booted", "isAvailable" : true }
+				    ]
+				  }
+				}
+				""",
+				"iPhone 17 Pro"
+			)
+			.Should()
+			.Equal("AAAA", "BBBB");
 
 	// The banner's rows and scale are an iPhone 18 Pro's, whose captures show the icon at x 66-180 and the text from x 218.
 	[TestCase(3.0, 57, 132)]

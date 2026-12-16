@@ -53,16 +53,6 @@ public sealed class DeviceConfigTests
 	public void ToStringEqualsName() => IosLight.ToString().Should().Be(IosLight.Name);
 
 	[Test]
-	public void InstancesDefaultsToOne() => _ = IosLight.Instances.Should().Be(1);
-
-	[Test]
-	public void InstancesAcceptsMoreThanOne() => _ = (IosLight with { Instances = 3 }).Instances.Should().Be(3);
-
-	[Test]
-	public void InstancesRejectsZero() =>
-		_ = FluentActions.Invoking(() => IosLight with { Instances = 0 }).Should().Throw<ArgumentOutOfRangeException>();
-
-	[Test]
 	public void AppLocaleWithoutARegionIsRejectedWhenConstructed() =>
 		_ = FluentActions
 			.Invoking(() =>

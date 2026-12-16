@@ -238,7 +238,11 @@ internal abstract class RunReporter(RunLog log)
 	/// <summary>Notes that a device is being started for a new worker of a device config.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The new worker, 1-based.</param>
-	public void DeviceStarting(DeviceConfig config, int worker) => throw new NotImplementedException();
+	public void DeviceStarting(DeviceConfig config, int worker)
+	{
+		Log.Write(config, worker, "starting the device");
+		ReportDeviceStarting(config, worker);
+	}
 
 	/// <summary>Renders a device starting for a new worker.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
@@ -248,7 +252,11 @@ internal abstract class RunReporter(RunLog log)
 	/// <summary>Notes that a worker found no journeys left, and its device has been shut down.</summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker, 1-based.</param>
-	public void WorkerFinished(DeviceConfig config, int worker) => throw new NotImplementedException();
+	public void WorkerFinished(DeviceConfig config, int worker)
+	{
+		Log.Write(config, worker, "no journeys left, device shut down");
+		ReportWorkerFinished(config, worker);
+	}
 
 	/// <summary>Renders a worker that found no journeys left.</summary>
 	/// <param name="config">The device config the worker belonged to.</param>

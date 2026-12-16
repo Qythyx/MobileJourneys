@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace MobileJourneys.Tests;
@@ -11,7 +12,7 @@ public sealed class DeviceConfigTimingsTests
 	[Test]
 	public void LookupMedianIsTheMiddleRoundTrip()
 	{
-		var timings = new DeviceConfigTimings(Budget);
+		var timings = new DeviceConfigTimings(Budget, new FakeTimeProvider());
 		foreach (var ms in new[] { 900, 100, 300 })
 		{
 			timings.RecordLookup(TimeSpan.FromMilliseconds(ms));
@@ -23,7 +24,7 @@ public sealed class DeviceConfigTimingsTests
 	[Test]
 	public void LongestWaitCarriesWhatItWasFor()
 	{
-		var timings = new DeviceConfigTimings(Budget);
+		var timings = new DeviceConfigTimings(Budget, new FakeTimeProvider());
 		timings.RecordWait(WaitKind.Element, TimeSpan.FromSeconds(2), true);
 		timings.RecordWait(WaitKind.Screen, TimeSpan.FromSeconds(9), true);
 		timings.RecordWait(WaitKind.Alert, TimeSpan.FromSeconds(4), true);
@@ -37,7 +38,7 @@ public sealed class DeviceConfigTimingsTests
 	[Test]
 	public void WaitsThatRanOutAreCountedApartFromTheLongest()
 	{
-		var timings = new DeviceConfigTimings(Budget);
+		var timings = new DeviceConfigTimings(Budget, new FakeTimeProvider());
 		timings.RecordWait(WaitKind.Element, TimeSpan.FromSeconds(3), true);
 		timings.RecordWait(WaitKind.Element, Budget, false);
 
@@ -50,7 +51,7 @@ public sealed class DeviceConfigTimingsTests
 	[Test]
 	public void WaitAverageCoversOnlyTheWaitsThatSucceeded()
 	{
-		var timings = new DeviceConfigTimings(Budget);
+		var timings = new DeviceConfigTimings(Budget, new FakeTimeProvider());
 		timings.RecordWait(WaitKind.Element, TimeSpan.FromSeconds(2), true);
 		timings.RecordWait(WaitKind.Element, TimeSpan.FromSeconds(4), true);
 		timings.RecordWait(WaitKind.Element, Budget, false);

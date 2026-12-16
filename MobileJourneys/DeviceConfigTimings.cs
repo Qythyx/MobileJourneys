@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace MobileJourneys;
 
 /// <summary>What a wait is for, as the end-of-run timing report names it.</summary>
@@ -30,7 +28,8 @@ public enum WaitKind
 /// <remarks>Shared by the device config's workers, so every member may be called from several threads at
 /// once.</remarks>
 /// <param name="waitBudget">How long any one wait may take.</param>
-public sealed class DeviceConfigTimings(TimeSpan waitBudget)
+/// <param name="clock">The clock the wall time of the device config's part of the run is measured on.</param>
+public sealed class DeviceConfigTimings(TimeSpan waitBudget, TimeProvider clock)
 {
 	private readonly Lock gate = new();
 
@@ -38,7 +37,9 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 
 	private readonly List<TimeSpan> waits = [];
 
-	private readonly Stopwatch stopwatch = new();
+	private long? clockStartedAt;
+
+	private TimeSpan elapsedBeforeLastStart;
 
 	private TimeSpan longestWait;
 
@@ -83,13 +84,29 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 		}
 	}
 
-	/// <summary>Starts the clock on the wall time of the device config's part of the run, as its first device starts.</summary>
-	public void Start() => stopwatch.Start();
+	/// <summary>
+	/// Starts the clock on the wall time of the device config's part of the run, as its first device starts. Does
+	/// nothing while the clock is running.
+	/// </summary>
+	public void Start()
+	{
+		lock (gate)
+		{
+			clockStartedAt ??= clock.GetTimestamp();
+		}
+	}
 
 	/// <summary>
 	/// Stops the clock on the wall time of the device config's part of the run, once its last worker has finished.
 	/// </summary>
-	public void Finish() => stopwatch.Stop();
+	public void Finish()
+	{
+		lock (gate)
+		{
+			elapsedBeforeLastStart = Elapsed();
+			clockStartedAt = null;
+		}
+	}
 
 	/// <summary>Takes stock of what has been recorded so far.</summary>
 	/// <returns>The figures for the device config.</returns>
@@ -106,10 +123,17 @@ public sealed class DeviceConfigTimings(TimeSpan waitBudget)
 				longestWait,
 				longestWaitKind,
 				waitsTimedOut,
-				stopwatch.Elapsed
+				Elapsed()
 			);
 		}
 	}
+
+	/// <summary>Measures the wall time so far. Call it with <see cref="gate"/> held.</summary>
+	/// <returns>The time the clock has run, including since it last started if it is running.</returns>
+	private TimeSpan Elapsed() =>
+		clockStartedAt is { } startedAt
+			? elapsedBeforeLastStart + clock.GetElapsedTime(startedAt)
+			: elapsedBeforeLastStart;
 
 	private static TimeSpan Median(List<TimeSpan> values)
 	{

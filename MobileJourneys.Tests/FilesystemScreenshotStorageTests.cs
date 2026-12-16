@@ -35,8 +35,6 @@ public sealed class FilesystemScreenshotStorageTests
 
 	private static TestStep K(string journey, string step) => new(TestDeviceConfigs.Ios, journey, step, journey);
 
-	private static Journey J(string name) => new(new TestJourneyEnvironment(), [new TestExpectation()], [], [], name);
-
 	private string JourneyPath(string journeyName) => Path.Combine(_tempRoot, TestDeviceConfigs.Ios.Name, journeyName);
 
 	private string FilePath(string journeyName, string fileName) => Path.Combine(JourneyPath(journeyName), fileName);
@@ -61,6 +59,30 @@ public sealed class FilesystemScreenshotStorageTests
 		_ = File.Exists(Path.Combine(_tempRoot, TestDeviceConfigs.Ios.Name, "Home", "Menu", "02 Step.png"))
 			.Should()
 			.BeTrue();
+	}
+
+	[Test]
+	public void FindExtraneousSkipsBaselinesInNestedContainers()
+	{
+		var definition = Dsl.Definition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation("Start")],
+			[],
+			[
+				Dsl.Branch(
+					"Home",
+					[],
+					[Dsl.Branch("Menu", new JourneyStep(new Actions.None(), [new TestExpectation("Menu")]))]
+				),
+			]
+		);
+		FrameworkConfig config = new("Tests", [TestDeviceConfigs.Ios], [definition], 1);
+		foreach (var (container, stepName) in config.Journeys.Single().ExpectedStepLocations(false))
+		{
+			_storage.WriteBaseline(new(TestDeviceConfigs.Ios, container, stepName, "Menu"), [0]);
+		}
+
+		_ = _storage.FindExtraneous(config, false).Should().BeEmpty();
 	}
 
 	[Test]
@@ -100,7 +122,7 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteNewScreenshot(K("Journey", "01 Step"), [0]);
 
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Journey")).Should().BeTrue();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Journey")).Should().BeTrue();
 	}
 
 	[Test]
@@ -108,7 +130,7 @@ public sealed class FilesystemScreenshotStorageTests
 	{
 		_storage.WriteBaseline(K("Journey", "01 Step"), [0]);
 
-		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, J("Journey")).Should().BeFalse();
+		_ = _storage.HasFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Journey")).Should().BeFalse();
 	}
 
 	[Test]
@@ -150,7 +172,7 @@ public sealed class FilesystemScreenshotStorageTests
 		_storage.WriteNewScreenshot(K("Journey", "01 Step"), [0]);
 		_storage.WriteCrashLog(K("Journey", "01 Step"), "boom");
 
-		_storage.DeleteAllFailureArtifacts(TestDeviceConfigs.Ios, J("Journey"));
+		_storage.DeleteAllFailureArtifacts(TestDeviceConfigs.Ios, TestJourneys.Single("Journey"));
 
 		_ = File.Exists(FilePath("Journey", "01 Step.png")).Should().BeTrue();
 		_ = File.Exists(FilePath("Journey", "01 Step [Journey].new.png")).Should().BeFalse();

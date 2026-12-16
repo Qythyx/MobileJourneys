@@ -17,7 +17,7 @@ public sealed class FailureSummaryTests
 	public void Reset() => FailureSummary.ResetForTest();
 
 	private static TestCase MakeCase(DeviceConfig config, string journeyName) =>
-		new(config, new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], journeyName));
+		new(config, TestJourneys.Single(journeyName));
 
 	[Test]
 	public void RecordFailureFirstCallAddsConfigEntry()

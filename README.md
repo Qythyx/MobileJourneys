@@ -2,14 +2,14 @@
 
 A .NET 10 UI-test framework for iOS and Android apps, built on [Appium](https://appium.io/). You
 write tests as **journeys**: sequences of steps, each an action followed by what the screen should
-then show. Every step's screenshot is compared with a stored baseline for each device the suite runs
-on. The tests are a plain console application that you run with `dotnet run`.
+then show. Every step's screenshot is compared with a stored baseline for each kind of device the
+suite runs on. The tests are a plain console application that you run with `dotnet run`.
 
 [![CI](https://github.com/Qythyx/MobileJourneys/actions/workflows/ci.yml/badge.svg)](https://github.com/Qythyx/MobileJourneys/actions/workflows/ci.yml)
 
 ## What you get
 
-- A small model for app flows, with trees for journeys that share their first steps, written in a
+- A small model for app flows, with branches for journeys that share their first steps, written in a
   compact DSL: `Branch("Menu", Step(Tap(id), Found(a)))`.
 - Built-in actions (`Tap`, `TypeText`, `SwipeLeft`/`SwipeRight`, `DismissAlert`, `DismissKeyboard`,
   `TapAlertButton`, `TapNotification`, `InvertSystemTheme`, `SetSystemFontSize`, `None`) and
@@ -85,7 +85,7 @@ starts and `StopForwardingPort` when disposed (on iOS they do nothing), which is
 step 5 gets `config` and `deviceId`. An app with no backend leaves out `IJourneyBackend` and
 `Backend`, and its `BackendUrl` returns `""`.
 
-### 3. Define the devices
+### 3. Define the device configs
 
 Each `DeviceConfig` is a **device config**: one kind of device (its model, theme and language) that
 every journey runs on.
@@ -125,8 +125,10 @@ public static class MyAppDeviceConfigs
 }
 ```
 
-- `Name` names the device config and its screenshot folder. On iOS it is also the
-  simulator's name; on Android, `AvdName` names the AVD.
+- `Name` names the device config and its screenshot folder. On iOS it is also the simulator's name,
+  and a device config's further devices run on new simulators of the same model and iOS version,
+  named `<Name> · worker <N>`, which the runner creates and keeps; on Android, `AvdName` names the
+  AVD.
 - `AppBinaryPath` points at the app, built before a run. A MAUI APK must embed its assemblies
   (`-p:EmbedAssembliesIntoApk=true`).
 - `MainActivity` is the activity the Appium session opens on; `null` means
@@ -148,29 +150,41 @@ public static class MyAppDeviceConfigs
   switches its icon, since iOS can go on drawing the previous icon in banners for some time after a
   switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
   the small icon the app picks.
-- `Instances` runs a device config's journeys on several devices at once: `new IosDeviceConfig(...)
-  { Instances = 3 }`.
 - `WaitBudget` is how long each wait for the app may take.
+
+The number of devices comes from `FrameworkConfig`'s `DeviceLimit`, set in step 5: how many
+simulators and emulators may run at once, shared between the device configs a run selects. Each
+device config gets as many devices as its waiting journeys can use, and a device is shut down once
+it has no journey left for it, which frees its place for another device config. Measure the limit on
+the machine that runs the journeys: time a full run at a few values and pick the fastest at which no
+device is lost to a frozen app. The runner loses a device when it gives up on it, because the device
+won't start or can't host the app, or its session or the app keeps failing after the retries the
+runner makes. Its device config can then get one fresh device in its place; after a second loss it
+gets no more, and its remaining journeys go to its other devices, or are reported skipped if it has
+none. Each device is driven by a worker, numbered within its device config; the run prints a lost
+device as `LOST` with its worker's number, and the fresh device that replaces it takes that number.
 
 ### 4. Write journeys
 
-A journey has an environment, the expectations for the first screen, and its steps:
+A journey has an environment, the expectations for the first screen, and its steps. Each is declared
+with `Definition`:
 
 ```csharp
 using static MobileJourneys.Dsl;
 
 public static class Journeys
 {
-    public static readonly JourneyDefinition Login = new(
+    private static readonly JourneyDefinition Login = Definition(
         new MyAppEnvironment { LoggedIn = false },
         [Found("LoginButton")],
         [
             Step(Tap("LoginButton"), Found("EmailField")),
             Step(TypeText("EmailField", "test@example.com")),
             Step(Tap("SubmitButton"), Found("HomeScreen")),
-        ]);
+        ],
+        []); // no branches: one journey
 
-    public static IEnumerable<JourneyDefinition> All => [Login /*, …*/];
+    public static IReadOnlyList<JourneyDefinition> All => [Login /*, …*/];
 }
 ```
 
@@ -179,14 +193,14 @@ which MAUI's `AutomationId` sets. To mask elements that change between runs, lis
 the expectations: `Step(action, [expect], [maskIds])`. The doc comments in `Dsl` describe the other
 forms.
 
-Journeys that share their first steps can be written as a tree. Each childless `Branch` is one
-journey, and a shared step has one baseline, in its branch's folder.
+Journeys that share their first steps are written as one definition with branches. Each childless
+`Branch` is one journey, and a shared step has one baseline, in its branch's folder.
 
 ```csharp
-private static readonly JourneyTree Home = Tree(
+private static readonly JourneyDefinition Home = Definition(
     new MyAppEnvironment { LoggedIn = true },
     [Found("HomeScreen")],
-    [], // steps every journey in the tree runs before its branches
+    [], // steps every journey in the definition runs before its branches
     [
         Branch(
             "Menu",
@@ -197,10 +211,11 @@ private static readonly JourneyTree Home = Tree(
             ]),
     ]);
 
-public static IEnumerable<JourneyDefinition> All => [Login, .. Home.Flatten()]; // replaces All above
+public static IReadOnlyList<JourneyDefinition> All => [Login, Home]; // replaces All above
 ```
 
-A journey is named after its field, or in a tree after its childless `Branch`; names must be unique.
+A journey is named after its field, or, in a definition with branches, after its childless `Branch`;
+names must be unique.
 
 ### 5. Write `Program.Main`
 
@@ -209,7 +224,12 @@ internal static class Program
 {
     public static Task<int> Main(string[] args) =>
         SuiteRunner.RunAsync(
-            new FrameworkConfig("MyApp UI Tests", MyAppDeviceConfigs.All, [.. Journeys.All])
+            new FrameworkConfig(
+                "MyApp UI Tests",
+                MyAppDeviceConfigs.All,
+                Journeys.All,
+                4 // the device limit
+            )
             {
                 // Leave Backend out if the app needs no stand-in backend.
                 Backend = new(
@@ -222,9 +242,9 @@ internal static class Program
 ```
 
 Each device config's journeys run on its devices, one Appium session per device at a time. To put a
-device into a state the app keeps across launches before any journey runs on it, set `PrepareDevice
-= driver => …` beside `Backend`: it runs once for each session, after the backend is attached and
-before the session's first journey, and again on a session that replaces one that died.
+device into a state the app keeps across launches before any journey runs on it, set
+`PrepareDevice = driver => …` beside `Backend`: it runs once for each session, after the backend is
+attached and before the session's first journey, and again on a session that replaces one that died.
 
 The exit code is 0 when all journeys passed, 1 when any failed and 2 for a bad command line.
 
@@ -259,7 +279,7 @@ dotnet run --project test/MyApp.UITests -- --run
 # Named journeys, for every device config
 dotnet run --project test/MyApp.UITests -- --run --journey Login --journey Logout
 
-# One journey for one device config: --filter matches part of "{device}.{journey}"
+# One journey for one device config: --filter matches part of "{device config}.{journey}"
 dotnet run --project test/MyApp.UITests -- --run --journey Login --filter "iPhone 17 Pro"
 
 # Only the journeys that failed last time
@@ -356,8 +376,10 @@ using static MyApp.UITests.AppDsl;
 - **Android sessions keep dying.** Something is stopping the adb server, such as the VS Code .NET
   MAUI extension whenever an emulator starts or stops, or a tool with a different adb version from
   `ANDROID_HOME`'s. Disable the extension or quit VS Code during a run.
-- **Android emulators restart.** The runner restarts an emulator that has a window or has been up
-  for over an hour, because both slow it down.
+- **A simulator or emulator you started closes.** A run shuts down every running device of the
+  device configs it selects when it starts, and its own devices as it ends, so don't use one of them
+  by hand during a run. If one won't shut down in time, the run skips that device config and says
+  why; shut it down by hand and run again.
 
 ## Development
 

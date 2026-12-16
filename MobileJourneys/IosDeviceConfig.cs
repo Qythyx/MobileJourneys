@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using MobileJourneys.Framework;
@@ -7,6 +8,7 @@ using OpenQA.Selenium.Appium.iOS;
 using OpenQA.Selenium.Support.UI;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys;
@@ -243,25 +245,73 @@ public sealed record IosDeviceConfig(
 		string deviceId,
 		FoldableScreen screen,
 		bool includesSystemUi
-	) =>
+	)
+	{
 		// The session's capture leaves system UI out, and on a simulator that folds it shows only the outer
 		// display, which is dark while the inner one is in use; everything else goes through the session, which
 		// is several times faster.
-		throw new NotImplementedException();
+		var capture =
+			includesSystemUi || (IsFoldable && screen is not FoldableScreen.Outer)
+				? CaptureThroughSimctl(deviceId, screen)
+				: driver.GetScreenshot().AsImage();
+		if (screen is FoldableScreen.Split)
+		{
+			try
+			{
+				var window = driver.Manage().Window.Size;
+				capture.Mutate(x =>
+					x.Crop(
+						new SixLabors.ImageSharp.Rectangle(
+							0,
+							0,
+							window.Width * InnerDisplayPixelsPerPoint,
+							window.Height * InnerDisplayPixelsPerPoint
+						)
+					)
+				);
+			}
+			catch
+			{
+				capture.Dispose();
+				throw;
+			}
+		}
+
+		return capture;
+	}
+
+	/// <summary>Screenshot pixels per point on the inner display of the simulator that folds.</summary>
+	private const int InnerDisplayPixelsPerPoint = 3;
+
+	/// <summary>The <c>simctl io</c> option that names the outer display of the simulator that folds.</summary>
+	private const string OuterDisplayOption = "--display=1";
+
+	/// <summary>The <c>simctl io</c> option that names the inner display of the simulator that folds.</summary>
+	private const string InnerDisplayOption = "--display=3";
 
 	/// <summary>Captures the screen in use through <c>simctl</c>, with any system UI drawn over the app.</summary>
 	/// <param name="deviceId">The simulator.</param>
 	/// <param name="screen">The screen the app is on.</param>
 	/// <returns>The screen.</returns>
-	private static Image<Rgb24> CaptureThroughSimctl(string deviceId, FoldableScreen screen)
+	/// <exception cref="InvalidOperationException">Thrown when <c>simctl</c> fails to capture the screen.</exception>
+	private Image<Rgb24> CaptureThroughSimctl(string deviceId, FoldableScreen screen)
 	{
 		// On a simulator that folds, the display in use is named, since simctl refuses to capture a simulator with
 		// two displays without being told which.
+		string[] display = IsFoldable ? [screen is FoldableScreen.Outer ? OuterDisplayOption : InnerDisplayOption] : [];
 		var path = Path.Combine(Path.GetTempPath(), $"device_screenshot_{Guid.NewGuid():N}.png");
 		try
 		{
-			_ = ProcessRunner.RunWithResult("xcrun", ["simctl", "io", deviceId, "screenshot", path]);
-			return Image.Load<Rgb24>(path);
+			var result = ProcessRunner.RunWithResult(
+				"xcrun",
+				["simctl", "io", deviceId, "screenshot", .. display, path],
+				(int)Math.Ceiling(WaitBudget.TotalSeconds)
+			);
+			return result is { ExitCode: 0 }
+				? Image.Load<Rgb24>(path)
+				: throw new InvalidOperationException(
+					$"`xcrun simctl io screenshot` failed on {deviceId}: {result?.Error.Trim()}"
+				);
 		}
 		finally
 		{
@@ -318,7 +368,17 @@ public sealed record IosDeviceConfig(
 	/// <param name="simulatorName">The device config's base simulator name.</param>
 	/// <param name="worker">The worker's 1-based index; 2 or more.</param>
 	internal static string WorkerSimulatorName(string simulatorName, int worker) =>
-		$"{simulatorName} · worker {worker}";
+		$"{WorkerSimulatorPrefix(simulatorName)}{worker}";
+
+	/// <summary>Builds what the name of every worker copy of a device config's simulator starts with.</summary>
+	/// <param name="simulatorName">The device config's base simulator name.</param>
+	private static string WorkerSimulatorPrefix(string simulatorName) => $"{simulatorName} · worker ";
+
+	/// <summary>Reads a string property that <c>simctl list devices -j</c> gives every simulator.</summary>
+	/// <param name="device">The simulator's entry in the listing.</param>
+	/// <param name="property">The property's name.</param>
+	private static string ReadSimulatorProperty(JsonElement device, string property) =>
+		device.GetProperty(property).GetString() ?? throw new UnreachableException(property);
 
 	/// <summary>
 	/// Reads the runtime of <paramref name="platformVersion"/> that holds a simulator named
@@ -351,10 +411,10 @@ public sealed record IosDeviceConfig(
 				.Value.EnumerateArray()
 				.Where(static device => device.GetProperty("isAvailable").GetBoolean())
 				.ToDictionary(
-					static device => device.GetProperty("name").GetString() ?? string.Empty,
+					static device => ReadSimulatorProperty(device, "name"),
 					static device => new Simulator(
-						device.GetProperty("udid").GetString() ?? string.Empty,
-						device.GetProperty("deviceTypeIdentifier").GetString() ?? string.Empty
+						ReadSimulatorProperty(device, "udid"),
+						ReadSimulatorProperty(device, "deviceTypeIdentifier")
 					)
 				);
 			return new SimulatorRuntime(runtime.Name, byName);
@@ -364,8 +424,63 @@ public sealed record IosDeviceConfig(
 	}
 
 	/// <inheritdoc/>
-	internal override void StopRunningDevices(TimeSpan timeout, RunLog log, CancellationToken cancellationToken) =>
-		throw new NotImplementedException();
+	internal override void StopRunningDevices(TimeSpan timeout, RunLog log, CancellationToken cancellationToken)
+	{
+		var deadline = DateTime.UtcNow + timeout;
+		foreach (var udid in ListBootedSimulators())
+		{
+			log.Write(this, $"shutting down simulator {udid}");
+			StopDevice(udid, log);
+		}
+
+		var booted = ListBootedSimulators();
+		while (booted.Count > 0)
+		{
+			if (DateTime.UtcNow >= deadline)
+			{
+				throw new InvalidOperationException(
+					$"{Name}: simulators still booted after {timeout.TotalSeconds}s: {string.Join(", ", booted)}"
+				);
+			}
+
+			cancellationToken.Sleep(PollInterval);
+			booted = ListBootedSimulators();
+		}
+
+		IReadOnlyList<string> ListBootedSimulators()
+		{
+			var listing = ProcessRunner.RunWithResult("xcrun", ["simctl", "list", "devices", "-j"]);
+			return listing is { ExitCode: 0 }
+				? BootedSimulatorsOf(listing.Output, Name)
+				: throw new InvalidOperationException($"simctl could not list simulators: {listing?.Error.Trim()}");
+		}
+	}
+
+	/// <summary>How often a wait for a simulator or its WebDriverAgent to go checks again.</summary>
+	private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+
+	/// <summary>Lists the UDIDs of the booted simulators named after a device config or one of its worker copies.</summary>
+	/// <param name="listingJson">The output of <c>simctl list devices -j</c>.</param>
+	/// <param name="simulatorName">The device config's simulator name.</param>
+	/// <returns>The UDIDs, in the order the listing gives them.</returns>
+	internal static IReadOnlyList<string> BootedSimulatorsOf(string listingJson, string simulatorName)
+	{
+		var workerPrefix = WorkerSimulatorPrefix(simulatorName);
+		using var document = JsonDocument.Parse(listingJson);
+		return
+		[
+			.. document
+				.RootElement.GetProperty("devices")
+				.EnumerateObject()
+				.SelectMany(static runtime => runtime.Value.EnumerateArray())
+				.Where(device =>
+					device.GetProperty("state").GetString() == "Booted"
+					&& ReadSimulatorProperty(device, "name") is var name
+					&& (name == simulatorName || name.StartsWith(workerPrefix, StringComparison.Ordinal))
+				)
+				.Select(static device => ReadSimulatorProperty(device, "udid")),
+		];
+	}
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -388,34 +503,70 @@ public sealed record IosDeviceConfig(
 		}
 
 		var runtime =
-			ParseSimulatorRuntime(listing.Output, PlatformVersion)
+			ParseSimulatorRuntime(listing.Output, PlatformVersion, Name)
 			?? throw new InvalidOperationException($"No iOS {PlatformVersion} runtime is installed.");
 		if (!runtime.ByName.TryGetValue(Name, out var baseDevice))
 		{
 			throw new InvalidOperationException($"No simulator named '{Name}' exists on iOS {PlatformVersion}.");
 		}
 
-		var udids = new List<string>(Instances) { baseDevice.Udid };
-		for (var worker = 2; worker <= Instances; worker++)
+		var name = worker == 1 ? Name : WorkerSimulatorName(Name, worker);
+		if (runtime.ByName.TryGetValue(name, out var simulator))
 		{
-			var name = WorkerSimulatorName(Name, worker);
-			if (runtime.ByName.TryGetValue(name, out var existing))
-			{
-				udids.Add(existing.Udid);
-			}
-			else
-			{
-				var created = CreateSimulator(name, baseDevice.DeviceTypeId, runtime.Id);
-				log.Write(this, $"created simulator '{name}': {created}");
-				udids.Add(created);
-			}
+			return simulator.Udid;
 		}
-
-		return udids;
+		else
+		{
+			var created = CreateSimulator(name, baseDevice.DeviceTypeId, runtime.Id);
+			log.Write(this, $"created simulator '{name}': {created}");
+			return created;
+		}
 	}
 
 	/// <inheritdoc/>
-	internal override void StopDevice(string deviceId, RunLog log) => throw new NotImplementedException();
+	/// <remarks>
+	/// Ends the WebDriverAgent process driving the simulator first, since it boots the simulator again while it
+	/// runs.
+	/// </remarks>
+	internal override void StopDevice(string deviceId, RunLog log)
+	{
+		var webDriverAgent = $"xcodebuild.*{deviceId}";
+		ProcessRunner.Run("pkill", ["-9", "-f", webDriverAgent]);
+		var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(WebDriverAgentStopTimeoutSeconds);
+		while (ProcessRunner.RunWithResult("pgrep", ["-f", webDriverAgent]) is { ExitCode: 0 })
+		{
+			if (DateTime.UtcNow >= deadline)
+			{
+				log.Write(
+					this,
+					$"{deviceId}: its WebDriverAgent was still running {WebDriverAgentStopTimeoutSeconds}s after it was killed"
+				);
+				break;
+			}
+
+			Thread.Sleep(PollInterval);
+		}
+
+		var shutdown = ProcessRunner.RunWithResult(
+			"xcrun",
+			["simctl", "shutdown", deviceId],
+			SimulatorShutdownTimeoutSeconds
+		);
+		if (
+			shutdown is not { ExitCode: 0 }
+			&& shutdown?.Error.Contains(AlreadyShutDownError, StringComparison.Ordinal) != true
+		)
+		{
+			log.Write(this, $"{deviceId} could not be shut down: {shutdown?.Error.Trim()}");
+		}
+	}
+
+	private const int WebDriverAgentStopTimeoutSeconds = 10;
+
+	private const int SimulatorShutdownTimeoutSeconds = 30;
+
+	/// <summary>What <c>simctl shutdown</c> prints when the simulator was not booted, as when its session never started.</summary>
+	private const string AlreadyShutDownError = "Unable to shutdown device in current state: Shutdown";
 
 	private static string CreateSimulator(string name, string deviceTypeId, string runtimeId)
 	{

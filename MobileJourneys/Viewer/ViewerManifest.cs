@@ -24,8 +24,6 @@ internal static class ViewerManifest
 	/// <param name="config">Framework configuration providing the journeys, device configs, and storage.</param>
 	internal static string BuildJs(FrameworkConfig config)
 	{
-		var expected = new ExpectedScreenshots(config.Journeys);
-
 		// Nodes in the order the journeys run in reach them, materializing ancestors that contribute no
 		// steps of their own so every node's parent chain is present.
 		var nodeOrder = new List<string>();
@@ -50,7 +48,9 @@ internal static class ViewerManifest
 
 		foreach (var journey in config.Journeys)
 		{
-			foreach (var (container, stepName) in journey.ExpectedStepLocations())
+			foreach (
+				var (container, stepName) in journey.ExpectedStepLocations(journey.Root is FoldableJourneyDefinition)
+			)
 			{
 				EnsureNode(container);
 				_ = nodeSteps[container].Add(stepName);
@@ -80,6 +80,7 @@ internal static class ViewerManifest
 		var dims = new Dictionary<string, object>();
 		foreach (var deviceConfig in config.DeviceConfigs)
 		{
+			var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 			var baselines = new List<string>();
 			var failures = new List<object>();
 			var extraneous = new List<string>();

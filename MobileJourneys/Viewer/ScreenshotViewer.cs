@@ -311,7 +311,6 @@ public static class ScreenshotViewer
 	{
 		using var reader = new StreamReader(context.Request.InputStream, Encoding.UTF8);
 		var body = reader.ReadToEnd();
-		var expected = new ExpectedScreenshots(config.Journeys);
 
 		switch (action)
 		{
@@ -325,6 +324,7 @@ public static class ScreenshotViewer
 					return;
 				}
 
+				var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 				// A step several journeys walk keeps a failure artifact per journey, and the page resolves
 				// the ones that failed identically together — so this names every journey it settles.
 				if (!request.Journeys.All(journey => expected.IsExpectedStep(request.Container, request.Step, journey)))
@@ -367,6 +367,7 @@ public static class ScreenshotViewer
 					return;
 				}
 
+				var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 				if (expected.IsExpected(request.Container, request.File))
 				{
 					TryRespond(context, 400, "text/plain", Encoding.UTF8.GetBytes("file is not extraneous"));
@@ -391,6 +392,7 @@ public static class ScreenshotViewer
 					return;
 				}
 
+				var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 				storage.AcceptCapturesWithoutBaselines(deviceConfig, expected);
 				break;
 			}

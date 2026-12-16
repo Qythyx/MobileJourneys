@@ -79,6 +79,12 @@ public sealed class TestDriver(
 	/// </summary>
 	internal int? AdbServerPid { get; init; }
 
+	/// <summary>
+	/// Writes a line to the run's log under the worker this session runs on; <c>null</c> for a driver the run
+	/// didn't open.
+	/// </summary>
+	internal Action<string>? WriteToLog { get; init; }
+
 	private Rectangle[] SystemMasks =>
 		field ??= [
 			.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(static rect =>
@@ -114,7 +120,10 @@ public sealed class TestDriver(
 	/// The screen the app is on: read from the device when first needed on a phone that folds, and kept up to
 	/// date by <see cref="SwitchScreen"/>; <see cref="FoldableScreen.Inner"/> on a phone that doesn't fold.
 	/// </summary>
-	private FoldableScreen Screen => throw new NotImplementedException();
+	private FoldableScreen Screen =>
+		Config.IsFoldable ? _screen ??= Config.ReadScreen(App, GetDeviceId()) : FoldableScreen.Inner;
+
+	private FoldableScreen? _screen;
 
 	/// <summary>
 	/// Moves the app to a screen of a phone that folds unless it is already there, then waits until the app has
@@ -312,7 +321,10 @@ public sealed class TestDriver(
 	{
 		try
 		{
-			return App.GetScreenshot().AsByteArray;
+			using var screenshot = Config.CaptureScreen(App, GetDeviceId(), Screen, false);
+			using var png = new MemoryStream();
+			screenshot.SaveAsPng(png);
+			return png.ToArray();
 		}
 		catch (Exception ex) when (ex is WebDriverException or InvalidOperationException)
 		{
@@ -543,7 +555,7 @@ public sealed class TestDriver(
 		while (stopwatch.Elapsed < WaitBudget)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			var screenshot = App.GetScreenshot().AsImage();
+			var screenshot = Config.CaptureScreen(App, GetDeviceId(), Screen, false);
 			if (previousImage is not null && (stopwatch.Elapsed - elapsed).TotalMilliseconds < MinMsBetweenScreenshots)
 			{
 				screenshot.Dispose();
@@ -780,7 +792,7 @@ public sealed class TestDriver(
 		while (stopwatch.Elapsed < WaitBudget)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			var screen = Config.CaptureDeviceScreen(GetDeviceId());
+			var screen = CaptureScreenWithSystemUi();
 			var current = CropToBannerRegion(screen);
 			var showsBanner = !ImageHelpers.AreImagesEqual(current, emptyRegion, []);
 			if (showsBanner && ImageHelpers.AreImagesEqual(current, previous, []))
@@ -808,8 +820,18 @@ public sealed class TestDriver(
 	/// <returns>The banner's rows of a fresh capture.</returns>
 	private Image<Rgb24> CaptureBannerRegion()
 	{
-		using var screen = Config.CaptureDeviceScreen(GetDeviceId());
+		using var screen = CaptureScreenWithSystemUi();
 		return CropToBannerRegion(screen);
+	}
+
+	/// <summary>Captures the screen with system UI drawn over the app, and logs how long the capture took.</summary>
+	/// <returns>The screen.</returns>
+	private Image<Rgb24> CaptureScreenWithSystemUi()
+	{
+		var stopwatch = Stopwatch.StartNew();
+		var screen = Config.CaptureScreen(App, GetDeviceId(), Screen, true);
+		WriteToLog?.Invoke($"captured the screen with system UI in {stopwatch.ElapsedMilliseconds} ms");
+		return screen;
 	}
 
 	/// <summary>Copies out the rows this device config's notification banner occupies.</summary>
@@ -918,7 +940,7 @@ public sealed class TestDriver(
 		var bannerCenter = (Config.NotificationBannerTop + Config.NotificationBannerBottom) / 2.0;
 		if (_screenScale == 0)
 		{
-			using var screenshot = App.GetScreenshot().AsImage();
+			using var screenshot = Config.CaptureScreen(App, GetDeviceId(), Screen, false);
 			RecordScreenScale(screenshot.Height, App.Manage().Window.Size.Height);
 		}
 

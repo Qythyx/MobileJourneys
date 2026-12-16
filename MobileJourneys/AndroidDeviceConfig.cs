@@ -1,14 +1,17 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using MobileJourneys.Framework;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Appium.Android;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
+using SixLabors.ImageSharp.Processing;
 
 namespace MobileJourneys;
 
@@ -365,22 +368,49 @@ public sealed partial record AndroidDeviceConfig(
 		string deviceId,
 		FoldableScreen screen,
 		bool includesSystemUi
-	) =>
+	)
+	{
 		// The session's capture leaves system UI out; everything else goes through the session.
-		throw new NotImplementedException();
+		var capture = includesSystemUi ? CaptureThroughAdb(deviceId, screen) : driver.GetScreenshot().AsImage();
+		if (screen is FoldableScreen.Split)
+		{
+			try
+			{
+				var appBounds = AppBounds(driver.PageSource);
+				capture.Mutate(x => x.Crop(appBounds));
+			}
+			catch
+			{
+				capture.Dispose();
+				throw;
+			}
+		}
+
+		return capture;
+	}
 
 	/// <summary>Captures the screen in use through <c>adb</c>, with any system UI drawn over the app.</summary>
 	/// <param name="deviceId">The emulator.</param>
 	/// <param name="screen">The screen the app is on.</param>
 	/// <returns>The screen.</returns>
-	private static Image<Rgb24> CaptureThroughAdb(string deviceId, FoldableScreen screen)
+	private Image<Rgb24> CaptureThroughAdb(string deviceId, FoldableScreen screen)
 	{
 		// Raw pixels rather than a PNG. Compressing the PNG runs on the emulated device and is most of what a
 		// capture costs, only for the host to decode it straight back into these same pixels. On a device that
 		// folds, the display in use is named, since a capture of both displays at once is corrupt.
+		string[] display = [];
+		if (IsFoldable)
+		{
+			var (inner, outer) = DisplayIdsByAvd.GetOrAdd(
+				AvdName,
+				_ => ParseDisplayIds(RunAdb(deviceId, "shell", "dumpsys", "display")?.Output ?? string.Empty)
+			);
+			display = ["-d", screen is FoldableScreen.Outer ? outer : inner];
+		}
+
 		var result = ProcessRunner.RunForBytes(
 			AdbPath,
-			["-s", deviceId, "exec-out", "screencap"],
+			["-s", deviceId, "exec-out", "screencap", .. display],
 			ScreenCaptureTimeoutSeconds
 		);
 		return result is { Status: ProcessRunner.ShellResultStatus.Completed, ExitCode: 0 }
@@ -389,6 +419,66 @@ public sealed partial record AndroidDeviceConfig(
 				$"`adb exec-out screencap` failed on {deviceId}: {result.Error.Trim()}"
 			);
 	}
+
+	/// <summary>
+	/// The ids <c>screencap -d</c> takes for the inner and outer displays of each AVD of a phone that folds.
+	/// </summary>
+	private static readonly ConcurrentDictionary<string, (string Inner, string Outer)> DisplayIdsByAvd = new();
+
+	/// <summary>
+	/// Reads the ids <c>screencap -d</c> takes for the two displays of a phone that folds out of
+	/// <c>dumpsys display</c>: the larger display is the inner screen, the smaller the outer.
+	/// </summary>
+	/// <param name="displayDump">The output of <c>dumpsys display</c>.</param>
+	/// <returns>The ids of the inner and outer displays.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the output doesn't list exactly two displays.</exception>
+	internal static (string Inner, string Outer) ParseDisplayIds(string displayDump)
+	{
+		var displays = DisplayDevice()
+			.Matches(displayDump)
+			.Select(static match =>
+				(
+					Id: match.Groups[1].Value,
+					Area: int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)
+						* int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture)
+				)
+			)
+			.OrderByDescending(static display => display.Area)
+			.ToArray();
+		return displays is [var inner, var outer]
+			? (inner.Id, outer.Id)
+			: throw new InvalidOperationException(
+				$"`dumpsys display` lists a display count of {displays.Length}, where a phone that folds has two."
+			);
+	}
+
+	[GeneratedRegex(@"DisplayDeviceInfo\{""[^""]*"": uniqueId=""local:(\d+)"", (\d+) x (\d+)")]
+	private static partial Regex DisplayDevice();
+
+	/// <summary>Reads the bounds of the app's window out of a page source: those of the first node under its root.</summary>
+	/// <param name="pageSource">The session's page source.</param>
+	/// <returns>The app's window, in screen pixels.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the root has no node under it with bounds.</exception>
+	internal static Rectangle AppBounds(string pageSource)
+	{
+		var bounds = XDocument.Parse(pageSource).Root?.Elements().FirstOrDefault()?.Attribute("bounds")?.Value;
+		var match = NodeBounds().Match(bounds ?? string.Empty);
+		if (!match.Success)
+		{
+			throw new InvalidOperationException(
+				$"The first node under the page source's root has no bounds to read the app's window from: '{bounds}'."
+			);
+		}
+
+		var left = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
+		var top = int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture);
+		var right = int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture);
+		var bottom = int.Parse(match.Groups[4].Value, CultureInfo.InvariantCulture);
+		return new Rectangle(left, top, right - left, bottom - top);
+	}
+
+	[GeneratedRegex(@"^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$")]
+	private static partial Regex NodeBounds();
 
 	/// <summary>
 	/// Reads the raw form of <c>screencap</c>: its width, height and pixel format as little-endian
@@ -602,40 +692,79 @@ public sealed partial record AndroidDeviceConfig(
 	)
 	{
 		var deadline = DateTime.UtcNow + timeout;
-		StartedInstance StartAnother() => StartInstance(EmulatorArguments(RunsReadOnly), log);
-		List<StartedInstance> started = [];
-		while (running.Count + started.Count < Instances)
+		var port = ReserveConsolePort();
+		StartedInstance? started = null;
+		try
 		{
-			started.Add(StartAnother());
-		}
-
-		while (true)
-		{
-			var serials = AttachedDevices().Where(serial => AvdNameOf(serial) == AvdName).Take(Instances).ToList();
-			if (serials.Count == Instances)
+			StartedInstance StartAnother() => StartInstance(EmulatorArguments(port), log);
+			started = StartAnother();
+			var serial = EmulatorSerialPrefix + port;
+			while (!AttachedDevices().Contains(serial))
 			{
-				return serials;
+				if (DateTime.UtcNow >= deadline)
+				{
+					throw new InvalidOperationException(
+						$"{AvdName} on port {port} did not appear within {timeout.TotalSeconds}s."
+					);
+				}
+
+				started = ReplaceIfExited(started, pid => !IsRunning(pid), StartAnother, reportRetry, log);
+				KickOfflineDevices();
+				cancellationToken.Sleep(BootPollInterval);
 			}
 
-			if (DateTime.UtcNow >= deadline)
+			return serial;
+		}
+		catch
+		{
+			// A still-booting instance may not listen on its port yet, so the port is released only once it has gone.
+			if (started is not null && !KillAndWaitUntilGone(started.Pid))
 			{
 				log.Write(
 					this,
-					$"attached when the time ran out: {(serials.Count == 0 ? "none" : string.Join(", ", serials))}"
-				);
-				throw new InvalidOperationException(
-					$"only {serials.Count} of {Instances} instances of {AvdName} appeared within {timeout.TotalSeconds}s."
+					$"pid {started.Pid} did not stop within {DeviceStopTimeout.TotalSeconds}s, so port {port} stays reserved"
 				);
 			}
+			else
+			{
+				ReleaseConsolePort(port);
+			}
 
-			ReplaceExitedInstances(started, pid => UptimeOf(pid) is null, StartAnother, reportRetry, log);
-			KickOfflineDevices();
-			cancellationToken.Sleep(BootPollInterval);
+			throw;
+		}
+
+		static bool KillAndWaitUntilGone(int pid)
+		{
+			var stopDeadline = DateTime.UtcNow + DeviceStopTimeout;
+			Kill(pid);
+			while (IsRunning(pid))
+			{
+				if (DateTime.UtcNow >= stopDeadline)
+				{
+					return false;
+				}
+
+				// Not cancellable, so that an interrupted run still waits for the emulator to go.
+				Thread.Sleep(BootPollInterval);
+			}
+
+			return true;
 		}
 	}
 
 	/// <inheritdoc/>
-	internal override void StopDevice(string deviceId, RunLog log) => throw new NotImplementedException();
+	internal override void StopDevice(string deviceId, RunLog log)
+	{
+		var consolePort = deviceId[EmulatorSerialPrefix.Length..];
+		if (!KillInstanceOn(deviceId, consolePort, DateTime.UtcNow + DeviceStopTimeout, log))
+		{
+			log.Write(this, $"{deviceId} was left running");
+		}
+
+		ReleaseConsolePort(consolePort);
+	}
+
+	private static readonly TimeSpan DeviceStopTimeout = TimeSpan.FromSeconds(30);
 
 	/// <inheritdoc/>
 	internal override FoldableScreen ReadScreen(AppiumDriver driver, string deviceId) =>
@@ -646,19 +775,16 @@ public sealed partial record AndroidDeviceConfig(
 	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to) =>
 		throw new NotImplementedException();
 
-	/// <summary>How long a process has been running.</summary>
-	/// <param name="pid">The process.</param>
-	/// <returns>Its uptime, or <c>null</c> when it cannot be told, as when it has already exited.</returns>
-	internal static TimeSpan? UptimeOf(int pid)
+	private static bool IsRunning(int pid)
 	{
 		try
 		{
-			using var process = Process.GetProcessById(pid);
-			return DateTime.Now - process.StartTime;
+			Process.GetProcessById(pid).Dispose();
+			return true;
 		}
 		catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
 		{
-			return null;
+			return false;
 		}
 	}
 
@@ -690,15 +816,53 @@ public sealed partial record AndroidDeviceConfig(
 		// Read-only, since the emulator lets several instances share an AVD only when every one of them is. No
 		// window, since macOS drops an emulator whose window is covered to background priority, where its virtual
 		// CPUs share the few efficiency cores, and the app then takes longer to start than a journey waits.
-		throw new NotImplementedException();
+		["-avd", AvdName, NoWindowFlag, ReadOnlyFlag, "-port", consolePort];
 
 	/// <summary>
 	/// Picks a console port for a new instance that no running emulator and no other instance this process is
-	/// starting holds, and keeps it from being picked again while the instance starts, so that workers starting
-	/// emulators at once on different threads get different ports.
+	/// starting holds, and keeps it from being picked again until <see cref="ReleaseConsolePort"/>, so that workers
+	/// starting emulators at once on different threads get different ports, and a restart keeps its port.
 	/// </summary>
 	/// <returns>The console port, which names the instance's serial.</returns>
-	private static string ReserveConsolePort() => throw new NotImplementedException();
+	/// <exception cref="InvalidOperationException">Every console port is in use.</exception>
+	internal static string ReserveConsolePort()
+	{
+		lock (ReservedConsolePortsLock)
+		{
+			for (var port = FirstConsolePort; port <= LastConsolePort; port += 2)
+			{
+				var consolePort = port.ToString(CultureInfo.InvariantCulture);
+				if (!ReservedConsolePorts.Contains(port) && ListPortListeners(consolePort) is { Count: 0 })
+				{
+					_ = ReservedConsolePorts.Add(port);
+					return consolePort;
+				}
+			}
+		}
+
+		throw new InvalidOperationException(
+			$"every emulator console port from {FirstConsolePort} to {LastConsolePort} is in use"
+		);
+	}
+
+	/// <summary>Lets a console port be picked again once its device has stopped or failed to start.</summary>
+	/// <param name="consolePort">The console port <see cref="ReserveConsolePort"/> returned.</param>
+	internal static void ReleaseConsolePort(string consolePort)
+	{
+		lock (ReservedConsolePortsLock)
+		{
+			_ = ReservedConsolePorts.Remove(int.Parse(consolePort, CultureInfo.InvariantCulture));
+		}
+	}
+
+	/// <summary>The console ports adb looks for emulators on: the even ports from this one to <see cref="LastConsolePort"/>.</summary>
+	private const int FirstConsolePort = 5554;
+
+	private const int LastConsolePort = 5584;
+
+	private static readonly HashSet<int> ReservedConsolePorts = [];
+
+	private static readonly Lock ReservedConsolePortsLock = new();
 
 	/// <summary>An emulator instance that was started, known by its process and its output file.</summary>
 	/// <param name="Pid">
@@ -732,40 +896,39 @@ public sealed partial record AndroidDeviceConfig(
 	}
 
 	/// <summary>
-	/// Starts an instance in place of each started one that has exited, and fails when the one that
-	/// exited was itself started in place of another.
+	/// Starts an instance in place of a started one that has exited, and fails when the one that exited was itself
+	/// started in place of another.
 	/// </summary>
-	/// <param name="started">The instances started; an exited one is replaced in the list.</param>
+	/// <param name="started">The instance started.</param>
 	/// <param name="hasExited">Whether the process with a given id has exited.</param>
 	/// <param name="startInstance">Starts one more instance.</param>
-	/// <param name="reportRetry">Told, ready to print, why each replacement is started.</param>
-	/// <param name="log">The run's log, told each instance that exited and where its output is.</param>
+	/// <param name="reportRetry">Told, ready to print, why a replacement is started.</param>
+	/// <param name="log">The run's log, told when the instance exited and where its output is.</param>
+	/// <returns>The replacement, or <paramref name="started"/> while it is still running.</returns>
 	/// <exception cref="InvalidOperationException">An instance started in place of another has exited too.</exception>
-	internal void ReplaceExitedInstances(
-		List<StartedInstance> started,
+	internal StartedInstance ReplaceIfExited(
+		StartedInstance started,
 		Func<int, bool> hasExited,
 		Func<StartedInstance> startInstance,
 		Action<string> reportRetry,
 		RunLog log
 	)
 	{
-		for (var index = 0; index < started.Count; index++)
+		if (!hasExited(started.Pid))
 		{
-			var instance = started[index];
-			if (hasExited(instance.Pid))
-			{
-				log.Write(this, $"pid {instance.Pid} exited while booting\noutput: {instance.OutputPath}");
-				if (instance.IsReplacement)
-				{
-					throw new InvalidOperationException(
-						$"an instance of {AvdName} exited while booting, and so did the one started in its place."
-					);
-				}
-
-				reportRetry($"an instance of {AvdName} exited while booting, so another is started in its place");
-				started[index] = startInstance() with { IsReplacement = true };
-			}
+			return started;
 		}
+
+		log.Write(this, $"pid {started.Pid} exited while booting\noutput: {started.OutputPath}");
+		if (started.IsReplacement)
+		{
+			throw new InvalidOperationException(
+				$"an instance of {AvdName} exited while booting, and so did the one started in its place."
+			);
+		}
+
+		reportRetry($"an instance of {AvdName} exited while booting, so another is started in its place");
+		return startInstance() with { IsReplacement = true };
 	}
 
 	internal override bool CanRestartDevice => true;
@@ -779,53 +942,16 @@ public sealed partial record AndroidDeviceConfig(
 	/// </remarks>
 	internal override bool RestartDevice(string deviceId, TimeSpan timeout, RunLog log)
 	{
-		var deadline = DateTime.UtcNow + timeout;
 		var consolePort = deviceId[EmulatorSerialPrefix.Length..];
-		if (ListPortListeners(consolePort) is not { } listenerPids)
+		if (!KillInstanceOn(deviceId, consolePort, DateTime.UtcNow + timeout, log))
 		{
-			log.Write(this, $"not restarting {deviceId}: lsof could not say which process listens on its port");
+			log.Write(this, $"not restarting {deviceId}");
 			return false;
-		}
-
-		var readOnly = RunsReadOnly;
-		if (listenerPids.Count == 0)
-		{
-			log.Write(this, $"restarting {deviceId}: nothing listens on its port, so only starting it");
-		}
-		else
-		{
-			if (InstanceListeningOn(listenerPids, RunningInstances()) is not { } instance)
-			{
-				log.Write(
-					this,
-					$"not restarting {deviceId}: its port is held by {(listenerPids.Count > 1 ? "pids" : "pid")} {string.Join(", ", listenerPids)}, which is not one instance of {AvdName}"
-				);
-				return false;
-			}
-
-			log.Write(this, $"restarting {deviceId}: killing pid {PidOf(instance)}");
-			readOnly = instance.Contains(ReadOnlyFlag, StringComparison.Ordinal);
-			Kill(PidOf(instance));
-			while (InstanceListeningOn(listenerPids, RunningInstances()) is not null)
-			{
-				if (DateTime.UtcNow >= deadline)
-				{
-					log.Write(
-						this,
-						$"killed {deviceId} (pid {PidOf(instance)}), but it did not stop within {timeout.TotalSeconds}s"
-					);
-					return false;
-				}
-
-				// Not cut short by an interrupted run: the device is on its way down, and bringing it
-				// back is what spares the next run a cold start.
-				Thread.Sleep(BootPollInterval);
-			}
 		}
 
 		try
 		{
-			_ = StartInstance([.. EmulatorArguments(readOnly), "-port", consolePort], log);
+			_ = StartInstance(EmulatorArguments(consolePort), log);
 			return true;
 		}
 		catch (InvalidOperationException ex)
@@ -833,6 +959,54 @@ public sealed partial record AndroidDeviceConfig(
 			log.Write(this, $"could not start {deviceId} again: {ex.Message}");
 			return false;
 		}
+	}
+
+	/// <summary>
+	/// Kills the instance of this AVD listening on a console port, found from the port without asking the device,
+	/// and waits until it has stopped. Nothing is killed when the port is held by anything but one instance.
+	/// </summary>
+	/// <param name="deviceId">The device's serial.</param>
+	/// <param name="consolePort">The console port its serial names.</param>
+	/// <param name="deadline">When to stop waiting for the instance to stop.</param>
+	/// <param name="log">The run's log, told what was killed and why nothing was.</param>
+	/// <returns>Whether the instance on the port has stopped, or none was there.</returns>
+	private bool KillInstanceOn(string deviceId, string consolePort, DateTime deadline, RunLog log)
+	{
+		if (ListPortListeners(consolePort) is not { } listenerPids)
+		{
+			log.Write(this, $"{deviceId}: lsof could not say which process listens on its port");
+			return false;
+		}
+
+		if (listenerPids.Count == 0)
+		{
+			log.Write(this, $"{deviceId}: nothing listens on its port");
+			return true;
+		}
+
+		if (InstanceListeningOn(listenerPids, RunningInstances()) is not { } instance)
+		{
+			log.Write(
+				this,
+				$"{deviceId}: its port is held by {(listenerPids.Count > 1 ? "pids" : "pid")} {string.Join(", ", listenerPids)}, which is not one instance of {AvdName}"
+			);
+			return false;
+		}
+
+		log.Write(this, $"{deviceId}: killing pid {PidOf(instance)}");
+		Kill(PidOf(instance));
+		while (InstanceListeningOn(listenerPids, RunningInstances()) is not null)
+		{
+			if (DateTime.UtcNow >= deadline)
+			{
+				log.Write(this, $"killed {deviceId} (pid {PidOf(instance)}), but it had not stopped by the deadline");
+				return false;
+			}
+
+			Thread.Sleep(BootPollInterval);
+		}
+
+		return true;
 	}
 
 	/// <summary>
@@ -935,8 +1109,6 @@ public sealed partial record AndroidDeviceConfig(
 			: [];
 
 	private const string PgrepPath = "/usr/bin/pgrep";
-
-	private static string AvdNameOf(string serial) => GetProperty(serial, "ro.boot.qemu.avd_name");
 
 	/// <inheritdoc/>
 	/// <remarks>

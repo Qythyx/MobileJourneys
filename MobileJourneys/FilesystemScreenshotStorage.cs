@@ -72,15 +72,15 @@ internal sealed class FilesystemScreenshotStorage(string rootDir) : ScreenshotSt
 	/// <inheritdoc/>
 	protected override IReadOnlyList<StoredFile> ListFiles(DeviceConfig config)
 	{
-		var path = DeviceConfigDir(config);
-		return !Directory.Exists(path)
+		var deviceConfigDir = DeviceConfigDir(config);
+		return !Directory.Exists(deviceConfigDir)
 			? []
 			:
 			[
 				.. Directory
-					.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+					.EnumerateFiles(deviceConfigDir, "*", SearchOption.AllDirectories)
 					.Select(path => new StoredFile(
-						Path.GetRelativePath(path, Path.GetDirectoryName(path)!)
+						Path.GetRelativePath(deviceConfigDir, Path.GetDirectoryName(path)!)
 							.Replace(Path.DirectorySeparatorChar, '/'),
 						Path.GetFileName(path)
 					))

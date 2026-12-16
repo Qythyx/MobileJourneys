@@ -8,10 +8,69 @@ namespace MobileJourneys.Tests;
 [TestFixture]
 public sealed class DeviceConfigStatusTableTests
 {
-	private static readonly IosDeviceConfig Paired = TestDeviceConfigs.Ios with { Name = "iPhone 16e", Instances = 2 };
+	[Test]
+	public void ADeviceConfigWithNoDeviceShowsWaitingForADevice()
+	{
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+
+		_ = Markup.Remove(table.CurrentCell(TestDeviceConfigs.Ios)).Should().Contain("waiting for a device…");
+	}
 
 	[Test]
-	public void SingleInstanceCellIsTheBareText()
+	public void DeviceStartingShowsStartingTheDevice()
+	{
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
+
+		_ = Markup.Remove(table.CurrentCell(TestDeviceConfigs.Ios)).Should().Be("starting the device…");
+	}
+
+	[Test]
+	public void DeviceStartingReplacesTheLostLineOfTheSameWorker()
+	{
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 2);
+		table.Lost(TestDeviceConfigs.Ios, 2, "its session died and would not reopen.");
+
+		table.DeviceStarting(TestDeviceConfigs.Ios, 2);
+
+		_ = Markup
+			.Remove(table.CurrentCell(TestDeviceConfigs.Ios))
+			.Should()
+			.Be("1: starting the device…\n2: starting the device…");
+	}
+
+	[Test]
+	public void WorkerFinishedRemovesItsLine()
+	{
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
+		table.Step(TestDeviceConfigs.Ios, 2, "Checkout", 1, 4, "open cart");
+
+		table.WorkerFinished(TestDeviceConfigs.Ios, 1);
+
+		_ = Markup.Remove(table.CurrentCell(TestDeviceConfigs.Ios)).Should().Be("Checkout 1/4 open cart");
+	}
+
+	[Test]
+	public void RetryingMarksOnlyTheNamedWorker()
+	{
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 2);
+
+		table.Retrying(TestDeviceConfigs.Ios, 2, "an instance exited while booting");
+
+		_ = Markup
+			.Remove(table.CurrentCell(TestDeviceConfigs.Ios))
+			.Should()
+			.Be("1: starting the device…\n2: retrying — an instance exited while booting");
+	}
+
+	[Test]
+	public void OneWorkersCellIsTheBareText()
 	{
 		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
 
@@ -42,38 +101,29 @@ public sealed class DeviceConfigStatusTableTests
 	}
 
 	[Test]
-	public void MultiInstanceCellHasOneNumberedLinePerWorker()
+	public void SeveralWorkersCellHasOneNumberedLinePerWorker()
 	{
-		var table = new DeviceConfigStatusTable([(Paired, 3)]);
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
 
-		table.Step(Paired, 2, "Checkout", 1, 4, "open cart");
-
-		_ = Markup.Remove(table.CurrentCell(Paired)).Should().Be("1: starting the device…\n2: Checkout 1/4 open cart");
-	}
-
-	[Test]
-	public void ADeviceStartedAgainShowsOnEveryWorker()
-	{
-		var table = new DeviceConfigStatusTable([(Paired, 3)]);
-
-		table.StartRetrying(Paired, "an instance exited while booting");
+		table.Step(TestDeviceConfigs.Ios, 2, "Checkout", 1, 4, "open cart");
 
 		_ = Markup
-			.Remove(table.CurrentCell(Paired))
+			.Remove(table.CurrentCell(TestDeviceConfigs.Ios))
 			.Should()
-			.Be("1: retrying — an instance exited while booting\n2: retrying — an instance exited while booting");
+			.Be("1: starting the device…\n2: Checkout 1/4 open cart");
 	}
 
 	[Test]
 	public void LostWorkerLineStaysWhileOthersAdvance()
 	{
-		var table = new DeviceConfigStatusTable([(Paired, 3)]);
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
 
-		table.Lost(Paired, 2, "its session died and would not reopen.");
-		table.Step(Paired, 1, "Login", 3, 5, "enter password");
+		table.Lost(TestDeviceConfigs.Ios, 2, "its session died and would not reopen.");
+		table.Step(TestDeviceConfigs.Ios, 1, "Login", 3, 5, "enter password");
 
 		_ = Markup
-			.Remove(table.CurrentCell(Paired))
+			.Remove(table.CurrentCell(TestDeviceConfigs.Ios))
 			.Should()
 			.Be("1: Login 3/5 enter password\n2: lost — its session died and would not reopen.");
 	}
@@ -81,12 +131,13 @@ public sealed class DeviceConfigStatusTableTests
 	[Test]
 	public void FinishedDeviceConfigCollapsesToOneLine()
 	{
-		var table = new DeviceConfigStatusTable([(Paired, 1)]);
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 1)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 2);
 
-		table.Step(Paired, 1, "Login", 1, 1, "done");
-		table.JourneyDone(Paired, true);
+		table.Step(TestDeviceConfigs.Ios, 1, "Login", 1, 1, "done");
+		table.JourneyDone(TestDeviceConfigs.Ios, true);
 
-		_ = Markup.Remove(table.CurrentCell(Paired)).Should().Be("all journeys completed");
+		_ = Markup.Remove(table.CurrentCell(TestDeviceConfigs.Ios)).Should().Be("all journeys completed");
 	}
 
 	[Test]
@@ -102,9 +153,12 @@ public sealed class DeviceConfigStatusTableTests
 	[Test]
 	public void AWorkerNumberIsDim()
 	{
-		var table = new DeviceConfigStatusTable([(Paired, 3)]);
+		var table = new DeviceConfigStatusTable([(TestDeviceConfigs.Ios, 3)]);
+		table.DeviceStarting(TestDeviceConfigs.Ios, 1);
 
-		_ = table.CurrentCell(Paired).Should().StartWith("[dim]1:[/] ");
+		table.DeviceStarting(TestDeviceConfigs.Ios, 2);
+
+		_ = table.CurrentCell(TestDeviceConfigs.Ios).Should().StartWith("[dim]1:[/] ");
 	}
 
 	[Test]

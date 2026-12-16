@@ -19,14 +19,11 @@ public sealed class ScreenshotStorageTests
 	public void SetUp()
 	{
 		_storage = new();
-		_journey = new(
-			new TestJourneyEnvironment(),
-			[new TestExpectation("Initial")],
-			[new JourneyStep(new Actions.None(), [new TestExpectation("FirstStep")])],
-			[],
-			"PrimaryJourney"
+		_journey = TestJourneys.Single(
+			"PrimaryJourney",
+			new JourneyStep(new Actions.None(), [new TestExpectation("FirstStep")])
 		);
-		_config = new("Tests", [TestDeviceConfigs.Ios], [_journey]);
+		_config = new("Tests", [TestDeviceConfigs.Ios], [_journey.Root], 1);
 	}
 
 	private string InitialStep => $"01 {_journey.InitialName}";
@@ -106,13 +103,13 @@ public sealed class ScreenshotStorageTests
 			[new TestExpectation("Initial")],
 			[],
 			[new Branch("TreeJourney", [new JourneyStep(new Actions.None(), [new TestExpectation("LeafStep")])], [])],
-			null,
+			[],
 			"Root"
 		);
-		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [.. tree.Flatten()]);
+		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [tree], 1);
 		foreach (var journey in config.Journeys)
 		{
-			foreach (var (container, stepName) in journey.ExpectedStepLocations())
+			foreach (var (container, stepName) in journey.ExpectedStepLocations(false))
 			{
 				_storage.WriteBaseline(new(TestDeviceConfigs.Ios, container, stepName, journey.Name), [0]);
 			}
@@ -151,7 +148,7 @@ public sealed class ScreenshotStorageTests
 	public void ReturnsEmptyWhenDeviceConfigContainerMissing() => _ = FindExtraneous(delete: false).Should().BeEmpty();
 
 	private void AcceptCapturesWithoutBaselines(FrameworkConfig config) =>
-		_storage.AcceptCapturesWithoutBaselines(TestDeviceConfigs.Ios, new ExpectedScreenshots(config.Journeys));
+		_storage.AcceptCapturesWithoutBaselines(TestDeviceConfigs.Ios, new ExpectedScreenshots(config.Journeys, false));
 
 	/// <summary>Two journeys branching off a root whose initial step both of them run.</summary>
 	private static (FrameworkConfig Config, TestStep Alpha, TestStep Beta) SharedStep()
@@ -164,11 +161,11 @@ public sealed class ScreenshotStorageTests
 				new Branch("Beta", [new JourneyStep(new Actions.None(), [new TestExpectation("BetaStep")])], []),
 				new Branch("Alpha", [new JourneyStep(new Actions.None(), [new TestExpectation("AlphaStep")])], []),
 			],
-			null,
+			[],
 			"Root"
 		);
-		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [.. tree.Flatten()]);
-		var (container, stepName) = config.Journeys[0].ExpectedStepLocations().First();
+		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [tree], 1);
+		var (container, stepName) = config.Journeys[0].ExpectedStepLocations(false).First();
 		return (
 			config,
 			new(TestDeviceConfigs.Ios, container, stepName, "Alpha"),

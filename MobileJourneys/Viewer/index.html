@@ -1094,7 +1094,7 @@
 			let picker = null;       // while the picker is open: what openPicker was given, its entries, and the active one
 			let chord = null, chordTimer = null, runEvents = null, clockTimer = null;
 			// The rerun being watched, built from the events its process reports. `steps` maps a device config to
-			// its "container/step" results; `scope` maps each device the run covers to the
+			// its "container/step" results; `scope` maps each device config the run covers to the
 			// "container/step" keys it runs there, or null for all of them, which render as pending
 			// (yellow) until they report.
 			let run = null;
@@ -2234,7 +2234,7 @@
 						// a rebuild-and-rerun actually fixes.
 						run.stale = run.stale || ev.reason.includes("Rebuild with -p:EmbedAssemblies=true");
 						deviceConfigProgress(ev.config).skipReason = ev.reason;
-						// A whole device dropping out of the run is worth reading, and a toast is gone before
+						// A whole device config dropping out of the run is worth reading, and a toast is gone before
 						// it can be. The panel holds every skip until it is dismissed.
 						run.skipped.push({ config: ev.config, journeys: ev.journeys, reason: ev.reason });
 						showRunProblems();
@@ -2308,7 +2308,7 @@
 				if (run.output) { parts.push(`-- process output (exit code ${run.exitCode}) --\n${run.output.join("\n")}`); }
 				if (run.log) { parts.push(`Run log: ${run.log}`); }
 				const heading = run.skipped.length > 0
-					? `${run.description} — journeys skipped on ${plural(run.skipped.length, "device")}`
+					? `${run.description} — journeys skipped on ${plural(run.skipped.length, "device config")}`
 					: `${run.description} — exit code ${run.exitCode}`;
 				const runner = $("#runner");
 				runner.querySelector("b").textContent = heading;
@@ -2758,8 +2758,8 @@
 				};
 			}
 
-			// Which devices this run covers. Known exactly once run-started arrives; before that, the
-			// devices the run was asked for.
+			// Which device configs this run covers. Known exactly once run-started arrives; before that,
+			// the device configs the run was asked for.
 			function runConfigs() {
 				if (run.deviceConfigs) { return run.deviceConfigs.map((f) => f.config); }
 				return [...run.scope.keys()];

@@ -25,9 +25,9 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	)
 	{
 		var mark = passed ? "[green]✓[/]" : "[red]✗[/]";
+		var tag = Markup.Escape(Tag($"{step.Config.Name} #{worker}"));
 		var name = Markup.Escape(step.JourneyName).PadRight(18);
-		var line =
-			$"  {mark} [dim]{Markup.Escape(Tag(StepLabel(step.Config, worker)))}[/] {name} [dim]{stepNumber}/{totalSteps}[/]  {Markup.Escape(stepName)}";
+		var line = $"  {mark} [dim]{tag}[/] {name} [dim]{stepNumber}/{totalSteps}[/]  {Markup.Escape(stepName)}";
 		lock (Gate)
 		{
 			AnsiConsole.MarkupLine(passed || detail is null ? line : $"{line} — [red]{Markup.Escape(detail)}[/]");
@@ -79,11 +79,6 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 
 	private static string Tag(string label) => label.PadRight(TagWidth);
 
-	/// <summary>Names a worker the short way, for a step line's tag.</summary>
-	private static string StepLabel(DeviceConfig config, int worker) =>
-		config.Instances == 1 ? config.Name : $"{config.Name} #{worker}";
-
-	/// <summary>Names a worker the long way, for lines that stand on their own.</summary>
-	private static string WorkerLabel(DeviceConfig config, int worker) =>
-		config.Instances == 1 ? config.ToString() : $"{config} worker {worker}";
+	/// <summary>Names a worker, for lines that stand on their own.</summary>
+	private static string WorkerLabel(DeviceConfig config, int worker) => $"{config} worker {worker}";
 }

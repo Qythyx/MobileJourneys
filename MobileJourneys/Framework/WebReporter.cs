@@ -40,7 +40,9 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 					{
 						config = group.Key.Name,
 						journeys = group.Count(),
-						steps = group.Sum(testCase => testCase.Journey.ExpectedStepLocations().Count()),
+						steps = group.Sum(testCase =>
+							testCase.Journey.ExpectedStepLocations(testCase.Config.IsFoldable).Count()
+						),
 					}),
 			}
 		);
@@ -72,11 +74,25 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 
 	/// <inheritdoc/>
 	protected override void ReportDeviceStarting(DeviceConfig config, int worker) =>
-		throw new NotImplementedException();
+		Post(
+			new
+			{
+				type = "device-starting",
+				config = config.Name,
+				worker,
+			}
+		);
 
 	/// <inheritdoc/>
 	protected override void ReportWorkerFinished(DeviceConfig config, int worker) =>
-		throw new NotImplementedException();
+		Post(
+			new
+			{
+				type = "worker-finished",
+				config = config.Name,
+				worker,
+			}
+		);
 
 	/// <inheritdoc/>
 	protected override void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) =>

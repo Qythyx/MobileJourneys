@@ -16,8 +16,15 @@ public sealed class ViewerManifestTests
 		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Beta", "01 Step", "Beta"), [0]);
 		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Alpha", "02 Step", "Alpha"), [0]);
 		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Alpha", "01 Step", "Alpha"), [0]);
-		var journey = new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "Journey");
-		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [journey]) { Storage = storage };
+		var definition = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation()],
+			[],
+			[],
+			[],
+			"Journey"
+		);
+		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [definition], 1) { Storage = storage };
 
 		var js = ViewerManifest.BuildJs(config);
 

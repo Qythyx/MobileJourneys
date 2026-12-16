@@ -1,9 +1,11 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Xml.XPath;
 using AwesomeAssertions;
 using NUnit.Framework;
 using SixLabors.ImageSharp.PixelFormats;
+using Rectangle = SixLabors.ImageSharp.Rectangle;
 
 namespace MobileJourneys.Tests;
 
@@ -14,9 +16,13 @@ public sealed class AndroidDeviceConfigTests
 
 	private static readonly AndroidDeviceConfig.StartedInstance SecondInstance = new(102, "/logs/second.log", false);
 
-	private static readonly AndroidDeviceConfig.StartedInstance ThirdInstance = new(104, "/logs/third.log", false);
-
 	private static readonly AndroidDeviceConfig.StartedInstance Replacement = new(103, "/logs/replacement.log", true);
+
+	/// <summary>The two displays of a Pixel 9 Pro Fold emulator, as <c>dumpsys display</c> lists them.</summary>
+	private const string FoldDisplays = """
+		  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:4619827551948147201", 1080 x 2424, modeId 2, renderFrameRate 53.333332, hasArrSupport false
+		  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:4619827259835644672", 2076 x 2152, modeId 1, renderFrameRate 60.000004, hasArrSupport false
+		""";
 
 	[TestCase(SystemFontSize.ExtraSmall, 0.85)]
 	[TestCase(SystemFontSize.Small, 0.85)]
@@ -221,27 +227,42 @@ public sealed class AndroidDeviceConfigTests
 			.WithMessage("*not a 2x1 screen*");
 
 	[Test]
-	public void UptimeOfAProcessIsHowLongAgoItStarted()
-	{
-		using var started = Process.Start("sleep", "30");
-		try
-		{
-			_ = AndroidDeviceConfig.UptimeOf(started.Id).Should().BeCloseTo(TimeSpan.Zero, TimeSpan.FromSeconds(10));
-		}
-		finally
-		{
-			started.Kill();
-		}
-	}
+	public void AppBoundsAreTheFirstChildOfTheHierarchy() =>
+		_ = AndroidDeviceConfig
+			.AppBounds(
+				"""
+				<hierarchy rotation="0">
+				  <android.widget.FrameLayout bounds="[0,0][1026,2152]">
+				    <android.widget.LinearLayout bounds="[0,0][1026,2000]" />
+				  </android.widget.FrameLayout>
+				  <android.widget.FrameLayout bounds="[1050,0][2076,2152]" />
+				</hierarchy>
+				"""
+			)
+			.Should()
+			.Be(new Rectangle(0, 0, 1026, 2152));
 
 	[Test]
-	public void UptimeOfAProcessThatIsGoneCannotBeTold()
-	{
-		using var started = Process.Start("true");
-		started.WaitForExit();
+	public void AppBoundsOfAPageSourceWithoutChildrenThrow() =>
+		_ = FluentActions
+			.Invoking(() => AndroidDeviceConfig.AppBounds("<hierarchy rotation=\"0\" />"))
+			.Should()
+			.Throw<InvalidOperationException>();
 
-		_ = AndroidDeviceConfig.UptimeOf(started.Id).Should().BeNull();
-	}
+	[Test]
+	public void ParseDisplayIdsTakesTheLargerDisplayForTheInnerScreen() =>
+		_ = AndroidDeviceConfig
+			.ParseDisplayIds(FoldDisplays)
+			.Should()
+			.Be(("4619827259835644672", "4619827551948147201"));
+
+	[Test]
+	public void ParseDisplayIdsRefusesAPhoneWithOneDisplay() =>
+		_ = FluentActions
+			.Invoking(() => AndroidDeviceConfig.ParseDisplayIds(FoldDisplays.Split('\n')[0]))
+			.Should()
+			.Throw<InvalidOperationException>()
+			.WithMessage("*display count of 1*");
 
 	[Test]
 	public void KillEndsAProcess()
@@ -263,59 +284,61 @@ public sealed class AndroidDeviceConfigTests
 	}
 
 	[Test]
-	public void ReplaceExitedInstancesLeavesARunningReplacementAlone()
+	public void ReplaceIfExitedReturnsAnInstanceThatIsStillRunning()
 	{
 		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [Replacement];
 
-		TestDeviceConfigs.Android.ReplaceExitedInstances(started, _ => false, () => SecondInstance, _ => { }, log.Log);
+		var current = TestDeviceConfigs.Android.ReplaceIfExited(
+			Replacement,
+			_ => false,
+			() => SecondInstance,
+			_ => { },
+			log.Log
+		);
 
-		_ = started.Should().Equal(Replacement);
+		_ = current.Should().Be(Replacement);
 	}
 
 	[Test]
-	public void ReplaceExitedInstancesStartsAnotherInPlaceOfOneThatExited()
+	public void ReplaceIfExitedStartsAnotherInPlaceOfOneThatExited()
 	{
 		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [FirstInstance];
 
-		TestDeviceConfigs.Android.ReplaceExitedInstances(
-			started,
+		var current = TestDeviceConfigs.Android.ReplaceIfExited(
+			FirstInstance,
 			pid => pid == FirstInstance.Pid,
 			() => SecondInstance,
 			_ => { },
 			log.Log
 		);
 
-		_ = started.Should().Equal(SecondInstance with { IsReplacement = true });
+		_ = current.Should().Be(SecondInstance with { IsReplacement = true });
 	}
 
 	[Test]
-	public void ReplaceExitedInstancesReportsEachReplacement()
+	public void ReplaceIfExitedReportsWhyItStartsAnother()
 	{
 		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [SecondInstance, FirstInstance];
 		var reported = new List<string>();
 
-		TestDeviceConfigs.Android.ReplaceExitedInstances(
-			started,
+		_ = TestDeviceConfigs.Android.ReplaceIfExited(
+			FirstInstance,
 			_ => true,
-			() => ThirdInstance,
+			() => SecondInstance,
 			reported.Add,
 			log.Log
 		);
 
-		_ = reported.Should().HaveCount(2);
+		_ = reported.Should().ContainSingle().Which.Should().Contain("exited while booting");
 	}
 
 	[Test]
-	public void ReplaceExitedInstancesLogsTheOutputOfTheInstanceThatExited()
+	public void ReplaceIfExitedLogsTheOutputOfTheInstanceThatExited()
 	{
 		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [FirstInstance];
 
-		TestDeviceConfigs.Android.ReplaceExitedInstances(
-			started,
+		_ = TestDeviceConfigs.Android.ReplaceIfExited(
+			FirstInstance,
 			pid => pid == FirstInstance.Pid,
 			() => SecondInstance,
 			_ => { },
@@ -326,32 +349,14 @@ public sealed class AndroidDeviceConfigTests
 	}
 
 	[Test]
-	public void ReplaceExitedInstancesStartsAnotherOnlyInPlaceOfTheOneThatExited()
+	public void ReplaceIfExitedFailsWhenAReplacementExitsToo()
 	{
 		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [FirstInstance, SecondInstance];
-
-		TestDeviceConfigs.Android.ReplaceExitedInstances(
-			started,
-			pid => pid == FirstInstance.Pid,
-			() => ThirdInstance,
-			_ => { },
-			log.Log
-		);
-
-		_ = started[1].Should().Be(SecondInstance);
-	}
-
-	[Test]
-	public void ReplaceExitedInstancesFailsWhenAReplacementExitsToo()
-	{
-		using var log = new TestRunLog();
-		List<AndroidDeviceConfig.StartedInstance> started = [Replacement];
 
 		_ = FluentActions
 			.Invoking(() =>
-				TestDeviceConfigs.Android.ReplaceExitedInstances(
-					started,
+				TestDeviceConfigs.Android.ReplaceIfExited(
+					Replacement,
 					_ => true,
 					() => SecondInstance,
 					_ => { },
@@ -361,6 +366,57 @@ public sealed class AndroidDeviceConfigTests
 			.Should()
 			.Throw<InvalidOperationException>()
 			.WithMessage("*exited while booting, and so did the one started in its place*");
+	}
+
+	[Test]
+	public void ReservedPortsAreNotReservedAgainUntilReleased()
+	{
+		List<string> reserved = [];
+		try
+		{
+			var first = AndroidDeviceConfig.ReserveConsolePort();
+			reserved.Add(first);
+			var second = AndroidDeviceConfig.ReserveConsolePort();
+			reserved.Add(second);
+			AndroidDeviceConfig.ReleaseConsolePort(first);
+			_ = reserved.Remove(first);
+			var third = AndroidDeviceConfig.ReserveConsolePort();
+			reserved.Add(third);
+
+			var consolePorts = Enumerable
+				.Range(0, 16)
+				.Select(index => (5554 + (2 * index)).ToString(CultureInfo.InvariantCulture));
+			_ = new[] { first, second }.Should().BeSubsetOf(consolePorts);
+			_ = second.Should().NotBe(first);
+			_ = third.Should().Be(first);
+		}
+		finally
+		{
+			reserved.ForEach(AndroidDeviceConfig.ReleaseConsolePort);
+		}
+	}
+
+	[Test]
+	public void StopDeviceReleasesItsConsolePort()
+	{
+		using var log = new TestRunLog();
+		var consolePort = AndroidDeviceConfig.ReserveConsolePort();
+		string? next = null;
+		try
+		{
+			TestDeviceConfigs.Android.StopDevice($"emulator-{consolePort}", log.Log);
+			next = AndroidDeviceConfig.ReserveConsolePort();
+
+			_ = next.Should().Be(consolePort);
+		}
+		finally
+		{
+			AndroidDeviceConfig.ReleaseConsolePort(consolePort);
+			if (next is not null)
+			{
+				AndroidDeviceConfig.ReleaseConsolePort(next);
+			}
+		}
 	}
 
 	/// <summary>Builds what <c>screencap</c> writes for a 2x1 screen.</summary>

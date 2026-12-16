@@ -21,7 +21,11 @@ public sealed class DependencyCheckerTests
 		var config = new FrameworkConfig(
 			DisplayName: "Test",
 			DeviceConfigs: [],
-			Journeys: [new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
+			JourneyDefinitions:
+			[
+				new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], [], "j"),
+			],
+			DeviceLimit: 1
 		);
 
 		// Either succeeds (host has appium installed) or throws InvalidOperationException
@@ -47,7 +51,11 @@ public sealed class DependencyCheckerTests
 			var config = new FrameworkConfig(
 				DisplayName: "Test",
 				DeviceConfigs: [TestDeviceConfigs.Android],
-				Journeys: [new Journey(new TestJourneyEnvironment(), [new TestExpectation()], [], [], "j")]
+				JourneyDefinitions:
+				[
+					new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation()], [], [], [], "j"),
+				],
+				DeviceLimit: 1
 			);
 
 			Action act = () => DependencyChecker.Verify(config);

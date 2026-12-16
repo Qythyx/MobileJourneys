@@ -50,3 +50,41 @@ internal sealed record TestExpectation(string? Target = null) : Expectation(Targ
 {
 	public override void Verify(TestDriver driver) { }
 }
+
+/// <summary>Journeys for tests whose subject does not depend on how a journey is defined.</summary>
+internal static class TestJourneys
+{
+	/// <summary>Creates the one journey of a definition without children.</summary>
+	/// <param name="name">The journey's name.</param>
+	/// <param name="steps">The steps after the journey's initial screen.</param>
+	internal static Journey Single(string name, params JourneyStep[] steps) =>
+		new JourneyDefinition(new TestJourneyEnvironment(), [new TestExpectation("Initial")], steps, [], [], name)
+			.Flatten()
+			.Single();
+
+	/// <summary>Creates the one journey of a foldable definition without children.</summary>
+	/// <param name="name">The journey's name.</param>
+	/// <param name="startingScreen">The screen the app is launched on.</param>
+	/// <param name="steps">The steps after the journey's initial screen.</param>
+	internal static Journey SingleFoldable(string name, FoldableScreen startingScreen, params JourneyStep[] steps) =>
+		new FoldableJourneyDefinition(
+			startingScreen,
+			new TestJourneyEnvironment(),
+			[new TestExpectation("Initial")],
+			steps,
+			[],
+			[],
+			name
+		)
+			.Flatten()
+			.Single();
+
+	/// <summary>Creates a step whose action does nothing and whose expectation verifies nothing.</summary>
+	/// <param name="target">The element the step's action and expectation name.</param>
+	internal static JourneyStep Step(string target) => new(new TestAction(target), [new TestExpectation(target)]);
+
+	private sealed record TestAction(string? Target = null) : JourneyAction(Target)
+	{
+		public override void Execute(TestDriver driver) { }
+	}
+}

@@ -39,12 +39,12 @@ internal static class JourneyRunner
 					var deviceId = driver.GetDeviceId();
 					config.SetSystemFontSize(deviceId, SystemFontSize.Large);
 					config.SetSystemTheme(deviceId, config.IsLightTheme);
-					var prepared = driver.Backend?.PrepareFor(journey.Scenario) ?? journey.Scenario;
+					var prepared = driver.Backend?.PrepareFor(journey.Root.Scenario) ?? journey.Root.Scenario;
 					driver.ClearAppLogs();
 					driver.RelaunchApp(prepared);
-					ProcessExpectations(driver, journey.InitialExpect);
+					ProcessExpectations(driver, journey.Root.InitialExpect);
 				},
-				journey.InitialMaskElements ?? [],
+				journey.Root.InitialMaskElements,
 				false,
 				null
 			),

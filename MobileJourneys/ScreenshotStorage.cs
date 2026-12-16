@@ -83,10 +83,10 @@ public abstract class ScreenshotStorage
 	/// <returns>Display paths suitable for the user-facing extraneous-files report.</returns>
 	internal List<string> FindExtraneous(FrameworkConfig config, bool deleteExtraneous)
 	{
-		var expected = new ExpectedScreenshots(config.Journeys);
 		var extraneous = new List<(DeviceConfig DeviceConfig, StoredFile File)>();
 		foreach (var deviceConfig in config.DeviceConfigs)
 		{
+			var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 			extraneous.AddRange(
 				ListFiles(deviceConfig)
 					.Where(file => !expected.IsExpected(file.Container, file.FileName))

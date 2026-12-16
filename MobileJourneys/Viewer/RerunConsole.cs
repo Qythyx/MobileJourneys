@@ -94,6 +94,12 @@ internal sealed class RerunConsole(FrameworkConfig config)
 			case "worker-ready":
 				current.Ready(deviceConfig, Number(root, "worker"));
 				return;
+			case "device-starting":
+				current.DeviceStarting(deviceConfig, Number(root, "worker"));
+				return;
+			case "worker-finished":
+				current.WorkerFinished(deviceConfig, Number(root, "worker"));
+				return;
 			case "worker-retrying":
 				current.Retrying(deviceConfig, Number(root, "worker"), Text(root, "reason") ?? string.Empty);
 				return;

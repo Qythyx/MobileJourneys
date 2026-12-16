@@ -8,7 +8,8 @@ namespace MobileJourneys.Framework;
 /// </summary>
 /// <param name="config">The device config.</param>
 /// <param name="cases">The journeys selected for it.</param>
-internal sealed class DeviceConfigRun(DeviceConfig config, IReadOnlyList<TestCase> cases)
+/// <param name="clock">The clock its timings measure wall time on.</param>
+internal sealed class DeviceConfigRun(DeviceConfig config, IReadOnlyList<TestCase> cases, TimeProvider clock)
 {
 	private readonly ConcurrentQueue<WorkerLoss> losses = new();
 
@@ -19,7 +20,7 @@ internal sealed class DeviceConfigRun(DeviceConfig config, IReadOnlyList<TestCas
 	public ConcurrentQueue<TestCase> WaitingJourneys { get; } = new(cases);
 
 	/// <summary>Its timing record, whose clock starts with its first device.</summary>
-	public DeviceConfigTimings Timings { get; } = new(config.WaitBudget);
+	public DeviceConfigTimings Timings { get; } = new(config.WaitBudget, clock);
 
 	/// <summary>Its workers that were lost, in the order they were.</summary>
 	public IReadOnlyCollection<WorkerLoss> Losses => losses;
