@@ -16,7 +16,7 @@ internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLo
 	public override Task RunAsync(Func<Task> body) => table.RunAsync(body);
 
 	/// <inheritdoc/>
-	protected override void ReportStepCompleted(
+	protected override void RenderStepCompleted(
 		TestStep step,
 		int worker,
 		int stepNumber,
@@ -27,46 +27,46 @@ internal sealed class LiveStatusReporter(IReadOnlyList<TestCase> selected, RunLo
 	) => table.Step(step.Config, worker, step.JourneyName, stepNumber, totalSteps, stepName);
 
 	/// <inheritdoc/>
-	protected override void ReportJourney(JourneyResult result) =>
+	protected override void RenderJourneyCompleted(JourneyResult result) =>
 		table.JourneyDone(result.TestCase.Config, result.Passed);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerReady(DeviceConfig config, int worker) => table.Ready(config, worker);
+	protected override void RenderWorkerReady(DeviceConfig config, int worker) => table.Ready(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) =>
+	protected override void RenderWorkerRetrying(DeviceConfig config, int worker, string reason) =>
 		table.Retrying(config, worker, reason);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceStarting(DeviceConfig config, int worker) =>
+	protected override void RenderDeviceStarting(DeviceConfig config, int worker) =>
 		table.DeviceStarting(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerFinished(DeviceConfig config, int worker) =>
+	protected override void RenderWorkerFinished(DeviceConfig config, int worker) =>
 		table.WorkerFinished(config, worker);
 
 	/// <inheritdoc/>
-	protected override void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
+	protected override void RenderJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
 		table.Preparing(config, worker, journeyName);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason) =>
+	protected override void RenderWorkerLost(DeviceConfig config, int worker, string reason) =>
 		table.Lost(config, worker, reason);
 
 	/// <inheritdoc/>
 	/// <remarks>Shown under the table, since writing under a live display corrupts it.</remarks>
-	protected override void ReportInterrupted() => table.Stopping();
+	protected override void RenderInterruption() => table.Stopping();
 
 	/// <inheritdoc/>
 	/// <remarks>
 	/// The row carries the reason, and nothing is written to the console: a device config's journeys are abandoned
 	/// while the table is live now, and writing under a live display corrupts it.
 	/// </remarks>
-	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
+	protected override void RenderDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
 		table.Abandoned(config, reason);
 
 	/// <inheritdoc/>
-	protected override void ReportFailureDetails(IReadOnlyList<JourneyResult> failed)
+	protected override void RenderFailureDetails(IReadOnlyList<JourneyResult> failed)
 	{
 		// Nothing here: FailureBrowser shows a failure in full when asked for it.
 	}

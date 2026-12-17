@@ -16,6 +16,9 @@ internal sealed class DeviceConfigRun(DeviceConfig config, IReadOnlyList<TestCas
 	/// <summary>The device config.</summary>
 	public DeviceConfig Config { get; } = config;
 
+	/// <summary>The journeys selected for it.</summary>
+	public IReadOnlyList<TestCase> Journeys { get; } = cases;
+
 	/// <summary>Its journeys that no worker has taken yet, shared by its workers.</summary>
 	public ConcurrentQueue<TestCase> WaitingJourneys { get; } = new(cases);
 

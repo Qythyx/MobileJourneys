@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using MobileJourneys.Viewer;
@@ -178,7 +177,7 @@ public static class SuiteRunner
 			.FullName;
 		using var log = RunLog.Open(Path.Combine(runDirectory, "run.log"));
 		var appiumLogPath = Path.Combine(runDirectory, "appium.log");
-		RunReporter.Header(config.DisplayName, selected.Count, all.Count, log.FilePath);
+		RunReporter.PrintHeader(config.DisplayName, selected.Count, all.Count, log.FilePath);
 		LogRunStart(
 			log,
 			config,
@@ -190,7 +189,7 @@ public static class SuiteRunner
 		);
 		if (selected.Count == 0)
 		{
-			RunReporter.Note("No journeys matched the filters.");
+			RunReporter.PrintNote("No journeys matched the filters.");
 			return 0;
 		}
 
@@ -267,7 +266,7 @@ public static class SuiteRunner
 			e.Cancel = true;
 			if (Interlocked.Increment(ref interruptions) == 1)
 			{
-				reporter.Interrupted();
+				reporter.ReportInterruption();
 				cancellation.Cancel();
 				return;
 			}
@@ -310,10 +309,10 @@ public static class SuiteRunner
 	}
 
 	/// <summary>
-	/// Shuts down the selected device configs' running devices, then runs their journeys, starting a device for the
-	/// device config that needs one most whenever fewer than <see cref="FrameworkConfig.DeviceLimit"/> are running (see
-	/// <see cref="DeviceAllocator.TryAllocate"/>), and reports a fault that cuts the run short rather than
-	/// throwing it.
+	/// Shuts down the selected device configs' running devices, then runs their journeys, starting devices as
+	/// <see cref="DeviceAllocator.TryAllocate"/> decides, at most <see cref="FrameworkConfig.DeviceLimit"/> at once,
+	/// and reports a fault that cuts the run short rather than throwing it. Reads the suite's
+	/// <see cref="JourneyDurationHistory"/> first and writes it back at the end, however the run ends.
 	/// </summary>
 	/// <param name="config">The suite.</param>
 	/// <param name="selected">The journeys to run.</param>
@@ -342,6 +341,7 @@ public static class SuiteRunner
 				.Where(configRun => !configRun.WaitingJourneys.IsEmpty),
 		];
 		var unfinishedRuns = new HashSet<DeviceConfigRun>(configRuns);
+		var durationHistory = JourneyDurationHistory.Load(JourneyDurationHistory.GetFilePath(config), config);
 		Exception? faultBeforeInterruption = null;
 		try
 		{
@@ -358,7 +358,11 @@ public static class SuiteRunner
 						}
 						catch (InvalidOperationException ex)
 						{
-							reporter.DeviceConfigSkipped(configRun.Config, configRun.WaitingJourneys.Count, ex.Message);
+							reporter.ReportDeviceConfigSkipped(
+								configRun.Config,
+								configRun.WaitingJourneys.Count,
+								ex.Message
+							);
 						}
 					}
 
@@ -367,7 +371,13 @@ public static class SuiteRunner
 						return;
 					}
 
-					var allocator = new DeviceAllocator(config.DeviceLimit, startableRuns);
+					var allocator = new DeviceAllocator(
+						config.DeviceLimit,
+						startableRuns,
+						durationHistory,
+						reporter.Log,
+						TimeProvider.System
+					);
 					using var stopOnInterruption = cancellationToken.Register(allocator.StopAllocating);
 					var workers = new Dictionary<Task<string?>, (DeviceConfigRun ConfigRun, int Worker)>();
 
@@ -378,7 +388,7 @@ public static class SuiteRunner
 					{
 						while (allocator.TryAllocate(out var configRun, out var worker))
 						{
-							reporter.DeviceStarting(configRun.Config, worker);
+							reporter.ReportDeviceStarting(configRun.Config, worker);
 							workers.Add(
 								Task.Run(() =>
 								{
@@ -387,6 +397,8 @@ public static class SuiteRunner
 										return RunWorkerOnNewDevice(
 											configRun,
 											worker,
+											allocator,
+											durationHistory,
 											config.Backend,
 											config.PrepareDevice,
 											appiumServerUrl,
@@ -439,7 +451,7 @@ public static class SuiteRunner
 		catch (Exception) when (cancellationToken.IsCancellationRequested && faultBeforeInterruption is null) { }
 		catch (Exception ex)
 		{
-			reporter.Fault(faultBeforeInterruption ?? ex);
+			reporter.ReportFault(faultBeforeInterruption ?? ex);
 		}
 		finally
 		{
@@ -447,7 +459,16 @@ public static class SuiteRunner
 			// short, or that never got a device because of either.
 			foreach (var configRun in unfinishedRuns)
 			{
-				reporter.DeviceConfigFinished(configRun.Config, configRun.Timings);
+				reporter.ReportDeviceConfigFinished(configRun.Config, configRun.Timings);
+			}
+
+			try
+			{
+				durationHistory.Save();
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+			{
+				reporter.Log.Write($"the journeys' times could not be saved: {ex.Message}");
 			}
 		}
 
@@ -456,7 +477,7 @@ public static class SuiteRunner
 			_ = unfinishedRuns.Remove(configRun);
 			if (!configRun.WaitingJourneys.IsEmpty && !cancellationToken.IsCancellationRequested)
 			{
-				reporter.DeviceConfigSkipped(
+				reporter.ReportDeviceConfigSkipped(
 					configRun.Config,
 					configRun.WaitingJourneys.Count,
 					"its workers were lost:\n"
@@ -467,7 +488,7 @@ public static class SuiteRunner
 				);
 			}
 
-			reporter.DeviceConfigFinished(configRun.Config, configRun.Timings);
+			reporter.ReportDeviceConfigFinished(configRun.Config, configRun.Timings);
 		}
 	}
 
@@ -545,6 +566,8 @@ public static class SuiteRunner
 	/// </summary>
 	/// <param name="configRun">The part of the run that uses the worker's device config.</param>
 	/// <param name="worker">The worker's 1-based index, from <see cref="DeviceAllocator.TryAllocate"/>.</param>
+	/// <param name="allocator">Hands the worker its journeys.</param>
+	/// <param name="durationHistory">The suite's recorded journey durations.</param>
 	/// <param name="backendSetup">The suite's backend, or <c>null</c> for an app that needs none.</param>
 	/// <param name="prepareDevice">The suite's own preparation of each session's device, or <c>null</c> for none.</param>
 	/// <param name="appiumServerUrl">The address of the run's Appium server.</param>
@@ -557,6 +580,8 @@ public static class SuiteRunner
 	private static string? RunWorkerOnNewDevice(
 		DeviceConfigRun configRun,
 		int worker,
+		DeviceAllocator allocator,
+		JourneyDurationHistory durationHistory,
 		FrameworkConfig.BackendSetup? backendSetup,
 		Action<TestDriver>? prepareDevice,
 		Uri appiumServerUrl,
@@ -572,7 +597,7 @@ public static class SuiteRunner
 			deviceId = deviceConfig.StartDevice(
 				worker,
 				DeviceReadyTimeout,
-				reason => reporter.WorkerRetrying(deviceConfig, worker, reason),
+				reason => reporter.ReportWorkerRetrying(deviceConfig, worker, reason),
 				reporter.Log,
 				cancellationToken
 			);
@@ -580,7 +605,7 @@ public static class SuiteRunner
 		catch (InvalidOperationException ex)
 		{
 			var reason = $"its device could not be started: {ex.Message}";
-			reporter.WorkerLost(deviceConfig, worker, reason);
+			reporter.ReportWorkerLost(deviceConfig, worker, reason);
 			return reason;
 		}
 		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -606,7 +631,9 @@ public static class SuiteRunner
 				lossReason = RunWorker(
 					deviceWorker,
 					driver,
-					configRun.WaitingJourneys,
+					configRun,
+					allocator,
+					durationHistory,
 					reporter,
 					manager,
 					cancellationToken
@@ -620,7 +647,7 @@ public static class SuiteRunner
 			}
 			else
 			{
-				reporter.WorkerLost(
+				reporter.ReportWorkerLost(
 					deviceConfig,
 					worker,
 					lossReason ?? throw new UnreachableException(nameof(lossReason))
@@ -638,7 +665,7 @@ public static class SuiteRunner
 
 		if (lossReason is null && !cancellationToken.IsCancellationRequested)
 		{
-			reporter.WorkerFinished(deviceConfig, worker);
+			reporter.ReportWorkerFinished(deviceConfig, worker);
 		}
 
 		return lossReason;
@@ -691,7 +718,7 @@ public static class SuiteRunner
 			return null;
 		}
 
-		reporter.WorkerReady(worker.Config, worker.Index);
+		reporter.ReportWorkerReady(worker.Config, worker.Index);
 		return driver;
 
 		// Starts the app again after it looked crashed on startup. Returns why it would not run, ready
@@ -704,7 +731,7 @@ public static class SuiteRunner
 			{
 				// One crash is not yet the build's: an app can die once on a device that has only just
 				// booted and then run. A build that cannot start dies again.
-				reporter.WorkerRetrying(
+				reporter.ReportWorkerRetrying(
 					worker.Config,
 					worker.Index,
 					"the app crashed on startup, so it is started again"
@@ -804,7 +831,7 @@ public static class SuiteRunner
 				// out its whole boot, minutes in which the worker would otherwise say nothing.
 				if (worker.Config.CanRestartDevice)
 				{
-					reporter.WorkerRetrying(
+					reporter.ReportWorkerRetrying(
 						worker.Config,
 						worker.Index,
 						readiness switch
@@ -902,7 +929,7 @@ public static class SuiteRunner
 					: $"no Appium session opened in {SessionStartAttempts} attempts: {failure}";
 			if (attempt < SessionStartAttempts)
 			{
-				reporter.WorkerRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
+				reporter.ReportWorkerRetrying(worker.Config, worker.Index, $"attempt {attempt} failed: {failure}");
 			}
 		}
 
@@ -947,7 +974,12 @@ public static class SuiteRunner
 	/// </summary>
 	/// <param name="worker">The worker to run on.</param>
 	/// <param name="driver">Its live session, with the backend attached.</param>
-	/// <param name="queue">The device config's journeys still to run, shared with its other workers.</param>
+	/// <param name="configRun">
+	/// The part of the run that uses the worker's device config, whose queue the worker puts a journey back on when it
+	/// drops out.
+	/// </param>
+	/// <param name="allocator">Hands the worker its journeys.</param>
+	/// <param name="durationHistory">The suite's recorded journey durations.</param>
 	/// <param name="reporter">Told each journey's outcome, and when the worker is lost.</param>
 	/// <param name="manager">Screenshot storage the driver writes through.</param>
 	/// <param name="cancellationToken">Cancelled when the reader interrupts the run.</param>
@@ -955,7 +987,9 @@ public static class SuiteRunner
 	private static string? RunWorker(
 		Worker worker,
 		TestDriver driver,
-		ConcurrentQueue<TestCase> queue,
+		DeviceConfigRun configRun,
+		DeviceAllocator allocator,
+		JourneyDurationHistory durationHistory,
 		RunReporter reporter,
 		ScreenshotManager manager,
 		CancellationToken cancellationToken
@@ -968,8 +1002,12 @@ public static class SuiteRunner
 		{
 			PrepareDevice(driver);
 
-			while (!cancellationToken.IsCancellationRequested && queue.TryDequeue(out var testCase))
+			while (
+				!cancellationToken.IsCancellationRequested
+				&& allocator.TryTakeJourney(configRun, worker.Index, out var testCase)
+			)
 			{
+				var expectedDuration = durationHistory.GetExpectedDuration(testCase);
 				if (RunJourney(live, testCase) is not { } result)
 				{
 					return null;
@@ -983,13 +1021,13 @@ public static class SuiteRunner
 				var frozen = !result.Passed && !sessionDied && live.ClearNotRespondingDialog();
 				if (!sessionDied && !frozen)
 				{
-					reporter.JourneyCompleted(result);
+					ReportAndRecord(result, expectedDuration);
 					continue;
 				}
 
 				if (sessionDied && !diedWithAdbServer && recoveriesLeft == 0)
 				{
-					queue.Enqueue(testCase);
+					configRun.WaitingJourneys.Enqueue(testCase);
 					return Lose(
 						$"its session died {SessionRecoveryAttempts} times, so its device is not fit to run on."
 					);
@@ -1000,7 +1038,7 @@ public static class SuiteRunner
 					// Put back rather than failed, like a worker that has lost its session: the
 					// journey has still not been run against a device in a state to run it, and a
 					// healthy worker of the same device config may yet take it.
-					queue.Enqueue(testCase);
+					configRun.WaitingJourneys.Enqueue(testCase);
 					return Lose(
 						$"the app stopped responding on it during {NotRespondingRetries + 1} journeys, so its device "
 							+ "is not fit to run on — the machine is most likely driving more devices than it can."
@@ -1016,7 +1054,7 @@ public static class SuiteRunner
 
 					if (ReplaceSession(out var lossReason) is not { } replacement)
 					{
-						queue.Enqueue(testCase);
+						configRun.WaitingJourneys.Enqueue(testCase);
 						return Lose($"its session died and would not reopen: {lossReason}");
 					}
 
@@ -1027,7 +1065,7 @@ public static class SuiteRunner
 					freezesLeft--;
 				}
 
-				reporter.WorkerRetrying(
+				reporter.ReportWorkerRetrying(
 					worker.Config,
 					worker.Index,
 					frozen ? $"the app stopped responding under {testCase.Journey.Name}, so it runs again"
@@ -1045,13 +1083,13 @@ public static class SuiteRunner
 
 				if (CheckSessionDeath(live, rerun).DiedWithAdbServer)
 				{
-					queue.Enqueue(testCase);
+					configRun.WaitingJourneys.Enqueue(testCase);
 					return Lose(
 						$"its session died under {testCase.Journey.Name} while the journey ran a second time, when the adb server on this Mac was stopped, {AdbServerStopExplanation}"
 					);
 				}
 
-				reporter.JourneyCompleted(rerun);
+				ReportAndRecord(rerun, expectedDuration);
 			}
 
 			return null;
@@ -1064,9 +1102,18 @@ public static class SuiteRunner
 			}
 		}
 
+		void ReportAndRecord(JourneyResult result, TimeSpan? expectedDuration)
+		{
+			reporter.ReportJourneyCompleted(result, expectedDuration);
+			if (result.Passed)
+			{
+				durationHistory.RecordPass(result.TestCase, result.Duration);
+			}
+		}
+
 		string Lose(string reason)
 		{
-			reporter.WorkerLost(worker.Config, worker.Index, reason);
+			reporter.ReportWorkerLost(worker.Config, worker.Index, reason);
 			return reason;
 		}
 

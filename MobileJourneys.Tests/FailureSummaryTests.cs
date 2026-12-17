@@ -6,7 +6,7 @@ namespace MobileJourneys.Tests;
 
 /// <summary>
 /// Covers <see cref="FailureSummary"/>. <see cref="FailureSummary.RecordFailure"/> is the
-/// load-bearing entry point that <see cref="RunReporter.JourneyCompleted"/> calls;
+/// load-bearing entry point that <see cref="RunReporter.ReportJourneyCompleted"/> calls;
 /// <see cref="FailureSummary.Print"/> emits the end-of-run banner that groups failures by device config.
 /// </summary>
 [TestFixture]

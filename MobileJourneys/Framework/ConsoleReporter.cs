@@ -14,7 +14,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	private const int TagWidth = 20;
 
 	/// <inheritdoc/>
-	protected override void ReportStepCompleted(
+	protected override void RenderStepCompleted(
 		TestStep step,
 		int worker,
 		int stepNumber,
@@ -35,7 +35,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportJourney(JourneyResult result)
+	protected override void RenderJourneyCompleted(JourneyResult result)
 	{
 		var mark = result.Passed ? "[green]PASS[/]" : "[red]FAIL[/]";
 		var seconds = result.Duration.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture);
@@ -49,7 +49,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason)
+	protected override void RenderWorkerRetrying(DeviceConfig config, int worker, string reason)
 	{
 		lock (Gate)
 		{
@@ -58,7 +58,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason)
+	protected override void RenderWorkerLost(DeviceConfig config, int worker, string reason)
 	{
 		lock (Gate)
 		{
@@ -67,7 +67,7 @@ internal sealed class ConsoleReporter(RunLog log) : RunReporter(log)
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
+	protected override void RenderDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
 	{
 		lock (Gate)
 		{

@@ -199,7 +199,7 @@ internal sealed class RerunConsole(FrameworkConfig config)
 				}
 				catch (Exception ex)
 				{
-					RunReporter.Note($"the rerun's console display stopped: {ex.Message}");
+					RunReporter.PrintNote($"the rerun's console display stopped: {ex.Message}");
 				}
 			});
 		}

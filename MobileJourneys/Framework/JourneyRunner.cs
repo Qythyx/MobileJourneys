@@ -16,7 +16,7 @@ internal static class JourneyRunner
 		var journey = testCase.Journey;
 		var config = testCase.Config;
 		var stopwatch = Stopwatch.StartNew();
-		reporter.JourneyStarting(config, worker, journey.Name);
+		reporter.ReportJourneyStarting(config, worker, journey.Name);
 
 		var totalSteps = journey.Steps.Length + 1;
 
@@ -117,7 +117,7 @@ internal static class JourneyRunner
 			}
 
 			stepsRun = number;
-			reporter.StepCompleted(testStep, worker, number, totalSteps, name, stepPassed, detail, error);
+			reporter.ReportStepCompleted(testStep, worker, number, totalSteps, name, stepPassed, detail, error);
 			if (error is not null)
 			{
 				break;

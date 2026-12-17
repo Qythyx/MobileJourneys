@@ -50,7 +50,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 	}
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerReady(DeviceConfig config, int worker) =>
+	protected override void RenderWorkerReady(DeviceConfig config, int worker) =>
 		Post(
 			new
 			{
@@ -61,7 +61,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) =>
+	protected override void RenderWorkerRetrying(DeviceConfig config, int worker, string reason) =>
 		Post(
 			new
 			{
@@ -73,7 +73,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceStarting(DeviceConfig config, int worker) =>
+	protected override void RenderDeviceStarting(DeviceConfig config, int worker) =>
 		Post(
 			new
 			{
@@ -84,7 +84,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerFinished(DeviceConfig config, int worker) =>
+	protected override void RenderWorkerFinished(DeviceConfig config, int worker) =>
 		Post(
 			new
 			{
@@ -95,7 +95,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
+	protected override void RenderJourneyStarting(DeviceConfig config, int worker, string journeyName) =>
 		Post(
 			new
 			{
@@ -107,7 +107,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportWorkerLost(DeviceConfig config, int worker, string reason) =>
+	protected override void RenderWorkerLost(DeviceConfig config, int worker, string reason) =>
 		Post(
 			new
 			{
@@ -119,7 +119,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
+	protected override void RenderDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason) =>
 		Post(
 			new
 			{
@@ -131,7 +131,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportStepCompleted(
+	protected override void RenderStepCompleted(
 		TestStep step,
 		int worker,
 		int stepNumber,
@@ -158,7 +158,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportJourney(JourneyResult result) =>
+	protected override void RenderJourneyCompleted(JourneyResult result) =>
 		Post(
 			new
 			{
@@ -172,7 +172,7 @@ internal sealed class WebReporter(string url, IReadOnlyList<TestCase> selected, 
 		);
 
 	/// <inheritdoc/>
-	protected override void ReportRunFinished(int exitCode) => Post(new { type = "run-finished", exitCode });
+	protected override void RenderRunFinished(int exitCode) => Post(new { type = "run-finished", exitCode });
 
 	private void Post(object payload)
 	{

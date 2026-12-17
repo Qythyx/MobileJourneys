@@ -66,7 +66,7 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="selected">How many journeys were selected.</param>
 	/// <param name="total">How many journeys exist across all device configs.</param>
 	/// <param name="runLogPath">The run log's file.</param>
-	public static void Header(string displayName, int selected, int total, string runLogPath)
+	public static void PrintHeader(string displayName, int selected, int total, string runLogPath)
 	{
 		var scope = selected == total ? $"{total} journeys" : $"{selected} of {total} journeys";
 		AnsiConsole.WriteLine();
@@ -79,7 +79,7 @@ internal abstract class RunReporter(RunLog log)
 
 	/// <summary>Prints a note that does not bear on the run's outcome.</summary>
 	/// <param name="text">The note.</param>
-	public static void Note(string text)
+	public static void PrintNote(string text)
 	{
 		lock (Gate)
 		{
@@ -92,7 +92,7 @@ internal abstract class RunReporter(RunLog log)
 	/// fails the run whatever the finished journeys found, unless the reader interrupted it.
 	/// </summary>
 	/// <param name="fault">The exception.</param>
-	public void Fault(Exception fault)
+	public void ReportFault(Exception fault)
 	{
 		Log.Write($"the run was cut short:\n{fault}");
 		lock (Gate)
@@ -127,7 +127,7 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="passed">Whether the step's screenshot matched its baseline.</param>
 	/// <param name="detail">What went wrong, or <c>null</c> when the step passed.</param>
 	/// <param name="error">What the step threw, or <c>null</c> when it threw nothing.</param>
-	public void StepCompleted(
+	public void ReportStepCompleted(
 		TestStep step,
 		int worker,
 		int stepNumber,
@@ -144,7 +144,7 @@ internal abstract class RunReporter(RunLog log)
 			$"{step.JourneyName} step {stepNumber}/{totalSteps} {stepName}: {(passed ? "passed" : $"failed — {detail}")}"
 				+ (error is null ? string.Empty : $"\n{error}")
 		);
-		ReportStepCompleted(step, worker, stepNumber, totalSteps, stepName, passed, detail);
+		RenderStepCompleted(step, worker, stepNumber, totalSteps, stepName, passed, detail);
 	}
 
 	/// <summary>Renders a step that has finished.</summary>
@@ -155,7 +155,7 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="stepName">The step's bare name.</param>
 	/// <param name="passed">Whether the step's screenshot matched its baseline.</param>
 	/// <param name="detail">What went wrong, or <c>null</c> when the step passed.</param>
-	protected abstract void ReportStepCompleted(
+	protected abstract void RenderStepCompleted(
 		TestStep step,
 		int worker,
 		int stepNumber,
@@ -165,14 +165,25 @@ internal abstract class RunReporter(RunLog log)
 		string? detail
 	);
 
-	/// <summary>Records a finished journey and hands it to the subclass to render.</summary>
+	/// <summary>
+	/// Records a finished journey, writing to the run's log how long it took against how long it was expected to,
+	/// and hands it to the subclass to render.
+	/// </summary>
 	/// <param name="result">The journey's outcome.</param>
-	public void JourneyCompleted(JourneyResult result)
+	/// <param name="expectedDuration">
+	/// How long it was expected to take, from the durations of its passes, or <c>null</c> when it had none.
+	/// </param>
+	public void ReportJourneyCompleted(JourneyResult result, TimeSpan? expectedDuration)
 	{
 		var seconds = result.Duration.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture);
 		Log.Write(
 			result.TestCase.Config,
 			$"{result.TestCase.Journey.Name} {(result.Passed ? "passed" : "failed")} in {seconds}s"
+				+ (
+					expectedDuration is { } expected
+						? $", expected {expected.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}s"
+						: string.Empty
+				)
 		);
 		if (!result.Passed)
 		{
@@ -184,12 +195,12 @@ internal abstract class RunReporter(RunLog log)
 			results.Add(result);
 		}
 
-		ReportJourney(result);
+		RenderJourneyCompleted(result);
 	}
 
 	/// <summary>Renders a finished journey.</summary>
 	/// <param name="result">The journey's outcome, already added to the tally.</param>
-	protected abstract void ReportJourney(JourneyResult result);
+	protected abstract void RenderJourneyCompleted(JourneyResult result);
 
 	/// <summary>
 	/// Reports that none of a device config's remaining journeys could be run — the app failed to start on its
@@ -199,7 +210,7 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="config">The device config whose journeys were abandoned.</param>
 	/// <param name="journeyCount">How many journeys it would have run.</param>
 	/// <param name="reason">Why it could not run, ready to print.</param>
-	public void DeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
+	public void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason)
 	{
 		Log.Write(config, $"skipped {journeyCount} journeys: {reason}");
 		lock (Gate)
@@ -207,14 +218,14 @@ internal abstract class RunReporter(RunLog log)
 			skippedDeviceConfigs++;
 		}
 
-		ReportDeviceConfigSkipped(config, journeyCount, reason);
+		RenderDeviceConfigSkipped(config, journeyCount, reason);
 	}
 
 	/// <summary>Renders a device config's abandoned journeys.</summary>
 	/// <param name="config">The device config whose journeys were abandoned.</param>
 	/// <param name="journeyCount">How many journeys it would have run.</param>
 	/// <param name="reason">Why it could not run, ready to print.</param>
-	protected abstract void ReportDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason);
+	protected abstract void RenderDeviceConfigSkipped(DeviceConfig config, int journeyCount, string reason);
 
 	/// <summary>
 	/// Notes that a worker's device is up and its journeys are about to start, and again each time that worker's
@@ -224,44 +235,44 @@ internal abstract class RunReporter(RunLog log)
 	/// </summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	public void WorkerReady(DeviceConfig config, int worker)
+	public void ReportWorkerReady(DeviceConfig config, int worker)
 	{
 		Log.Write(config, worker, "ready to run journeys");
-		ReportWorkerReady(config, worker);
+		RenderWorkerReady(config, worker);
 	}
 
 	/// <summary>Renders a worker whose device is up, or whose session was replaced.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker whose device came up, or whose session was replaced, 1-based.</param>
-	protected virtual void ReportWorkerReady(DeviceConfig config, int worker) { }
+	protected virtual void RenderWorkerReady(DeviceConfig config, int worker) { }
 
 	/// <summary>Notes that a device is being started for a new worker of a device config.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The new worker, 1-based.</param>
-	public void DeviceStarting(DeviceConfig config, int worker)
+	public void ReportDeviceStarting(DeviceConfig config, int worker)
 	{
 		Log.Write(config, worker, "starting the device");
-		ReportDeviceStarting(config, worker);
+		RenderDeviceStarting(config, worker);
 	}
 
 	/// <summary>Renders a device starting for a new worker.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The new worker, 1-based.</param>
-	protected virtual void ReportDeviceStarting(DeviceConfig config, int worker) { }
+	protected virtual void RenderDeviceStarting(DeviceConfig config, int worker) { }
 
 	/// <summary>Notes that a worker found no journeys left, and its device has been shut down.</summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker, 1-based.</param>
-	public void WorkerFinished(DeviceConfig config, int worker)
+	public void ReportWorkerFinished(DeviceConfig config, int worker)
 	{
 		Log.Write(config, worker, "no journeys left, device shut down");
-		ReportWorkerFinished(config, worker);
+		RenderWorkerFinished(config, worker);
 	}
 
 	/// <summary>Renders a worker that found no journeys left.</summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker, 1-based.</param>
-	protected virtual void ReportWorkerFinished(DeviceConfig config, int worker) { }
+	protected virtual void RenderWorkerFinished(DeviceConfig config, int worker) { }
 
 	/// <summary>
 	/// Notes that a worker's session start failed and is being tried again. A retry waits out the
@@ -270,17 +281,17 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	public void WorkerRetrying(DeviceConfig config, int worker, string reason)
+	public void ReportWorkerRetrying(DeviceConfig config, int worker, string reason)
 	{
 		Log.Write(config, worker, $"retrying: {reason}");
-		ReportWorkerRetrying(config, worker, reason);
+		RenderWorkerRetrying(config, worker, reason);
 	}
 
 	/// <summary>Renders a worker being retried.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker being retried, 1-based.</param>
 	/// <param name="reason">Why the attempt failed, ready to print.</param>
-	protected virtual void ReportWorkerRetrying(DeviceConfig config, int worker, string reason) { }
+	protected virtual void RenderWorkerRetrying(DeviceConfig config, int worker, string reason) { }
 
 	/// <summary>
 	/// Notes that a worker has taken a journey and is setting its device and the app up for it.
@@ -291,17 +302,17 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker that took the journey, 1-based.</param>
 	/// <param name="journeyName">The journey being prepared.</param>
-	public void JourneyStarting(DeviceConfig config, int worker, string journeyName)
+	public void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName)
 	{
 		Log.Write(config, worker, $"{journeyName} starting");
-		ReportJourneyStarting(config, worker, journeyName);
+		RenderJourneyStarting(config, worker, journeyName);
 	}
 
 	/// <summary>Renders a worker setting a journey up.</summary>
 	/// <param name="config">The device config the worker belongs to.</param>
 	/// <param name="worker">The worker that took the journey, 1-based.</param>
 	/// <param name="journeyName">The journey being prepared.</param>
-	protected virtual void ReportJourneyStarting(DeviceConfig config, int worker, string journeyName) { }
+	protected virtual void RenderJourneyStarting(DeviceConfig config, int worker, string journeyName) { }
 
 	/// <summary>
 	/// Notes that one of a device config's workers is gone for the rest of the run — its device would not
@@ -311,24 +322,24 @@ internal abstract class RunReporter(RunLog log)
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone, ready to print.</param>
-	public void WorkerLost(DeviceConfig config, int worker, string reason)
+	public void ReportWorkerLost(DeviceConfig config, int worker, string reason)
 	{
 		Log.Write(config, worker, $"lost: {reason}");
-		ReportWorkerLost(config, worker, reason);
+		RenderWorkerLost(config, worker, reason);
 	}
 
 	/// <summary>Renders a worker that is gone for the rest of the run.</summary>
 	/// <param name="config">The device config the worker belonged to.</param>
 	/// <param name="worker">The worker's 1-based index.</param>
 	/// <param name="reason">Why it is gone, ready to print.</param>
-	protected virtual void ReportWorkerLost(DeviceConfig config, int worker, string reason) { }
+	protected virtual void RenderWorkerLost(DeviceConfig config, int worker, string reason) { }
 
 	/// <summary>
 	/// Takes a device config's timing record once its last worker has finished, for the end-of-run report.
 	/// </summary>
 	/// <param name="config">The device config whose part of the run finished.</param>
 	/// <param name="deviceConfigTimings">What its sessions recorded.</param>
-	public void DeviceConfigFinished(DeviceConfig config, DeviceConfigTimings deviceConfigTimings)
+	public void ReportDeviceConfigFinished(DeviceConfig config, DeviceConfigTimings deviceConfigTimings)
 	{
 		deviceConfigTimings.Finish();
 		lock (Gate)
@@ -341,7 +352,7 @@ internal abstract class RunReporter(RunLog log)
 	/// Records that the reader interrupted the run, which from here on reports only the journeys
 	/// that finished and exits with <see cref="InterruptedExitCode"/>.
 	/// </summary>
-	public void Interrupted()
+	public void ReportInterruption()
 	{
 		Log.Write("interrupted by the reader");
 		lock (Gate)
@@ -349,12 +360,12 @@ internal abstract class RunReporter(RunLog log)
 			interrupted = true;
 		}
 
-		ReportInterrupted();
+		RenderInterruption();
 	}
 
 	/// <summary>Tells the reader the run is stopping, and that a second Ctrl+C quits at once.</summary>
-	protected virtual void ReportInterrupted() =>
-		Note("Stopping each journey at its next wait and closing its session. Press Ctrl+C again to quit now.");
+	protected virtual void RenderInterruption() =>
+		PrintNote("Stopping each journey at its next wait and closing its session. Press Ctrl+C again to quit now.");
 
 	/// <summary>
 	/// Runs the fan-out across device configs inside whatever display this reporter keeps on screen for its
@@ -377,7 +388,7 @@ internal abstract class RunReporter(RunLog log)
 	public int Summarize()
 	{
 		var failed = Failures;
-		ReportFailureDetails(failed);
+		RenderFailureDetails(failed);
 		FailureSummary.Print(Console.Out);
 		ReportTimings();
 		var journeys = results.Count == 1 ? "journey" : "journeys";
@@ -401,20 +412,20 @@ internal abstract class RunReporter(RunLog log)
 			: !faulted && failed.Count == 0 && skippedDeviceConfigs == 0 ? 0
 			: 1;
 		Log.Write($"finished with exit code {exitCode}");
-		ReportRunFinished(exitCode);
+		RenderRunFinished(exitCode);
 		return exitCode;
 	}
 
 	/// <summary>Renders the verdict the run is about to exit with.</summary>
 	/// <param name="exitCode">The process exit code — 0 when everything passed.</param>
-	protected virtual void ReportRunFinished(int exitCode) { }
+	protected virtual void RenderRunFinished(int exitCode) { }
 
 	/// <summary>
 	/// Prints every failure's explanation in full. Overridden to print nothing where the failures
 	/// are browsable on demand instead.
 	/// </summary>
 	/// <param name="failed">The failed journeys.</param>
-	protected virtual void ReportFailureDetails(IReadOnlyList<JourneyResult> failed)
+	protected virtual void RenderFailureDetails(IReadOnlyList<JourneyResult> failed)
 	{
 		AnsiConsole.WriteLine();
 		foreach (var result in failed.OrderBy(static r => r.TestCase.Uid, StringComparer.Ordinal))

@@ -153,16 +153,16 @@ public static class MyAppDeviceConfigs
 - `WaitBudget` is how long each wait for the app may take.
 
 The number of devices comes from `FrameworkConfig`'s `DeviceLimit`, set in step 5: how many
-simulators and emulators may run at once, shared between the device configs a run selects. Each
-device config gets as many devices as its waiting journeys can use, and a device is shut down once
-it has no journey left for it, which frees its place for another device config. Measure the limit on
-the machine that runs the journeys: time a full run at a few values and pick the fastest at which no
-device is lost to a frozen app. The runner loses a device when it gives up on it, because the device
-won't start or can't host the app, or its session or the app keeps failing after the retries the
-runner makes. Its device config can then get one fresh device in its place; after a second loss it
-gets no more, and its remaining journeys go to its other devices, or are reported skipped if it has
-none. Each device is driven by a worker, numbered within its device config; the run prints a lost
-device as `LOST` with its worker's number, and the fresh device that replaces it takes that number.
+simulators and emulators may run at once, shared between the device configs a run selects.
+[When devices are started](#when-devices-are-started) says how the runner shares them. Measure the
+limit on the machine that runs the journeys: time a full run at a few values and pick the fastest at
+which no device is lost to a frozen app. The runner loses a device when it gives up on it, because
+the device won't start or can't host the app, or its session or the app keeps failing after the
+retries the runner makes. Its device config can then get one fresh device in its place; after a
+second loss it gets no more, and its remaining journeys go to its other devices, or are reported
+skipped if it has none. Each device is driven by a worker, numbered within its device config; the
+run prints a lost device as `LOST` with its worker's number, and the fresh device that replaces it
+takes that number.
 
 ### 4. Write journeys
 
@@ -299,11 +299,41 @@ dotnet run --project test/MyApp.UITests -- --help
 Only `--run` starts a run; the other selection flags narrow it. At a terminal the runner shows live
 progress per device config; with its output redirected, as in CI, it prints one line per step.
 
+### When devices are started
+
+The runner decides whether to start a device at the start of a run and each time a device is shut
+down or lost. A device config with journeys waiting and no device gets one first. Otherwise a
+further device goes to the device config expected to finish last, and only when the runner expects
+that device to let the device config finish sooner. It judges this from each journey's recent
+passing times, meaning how long the journey took when it passed, not counting its device's start,
+and from the slowest start a device of that device config has had so far in this run.
+
+Start times are measured afresh in each run, so until a device config's first device is ready, a
+further device counts as ready at once, and the first decisions of a run weigh only how the
+journeys' times divide between the devices. Another device doesn't help a device config whose finish
+is set by one long journey, and when the device config expected to finish last isn't helped, no
+other device config gets a further device either. A place can therefore stay free, even while
+journeys wait, until the next device is shut down, when the runner decides again. A device is shut
+down once no journey is left for it, which frees its place. When none of the run's journeys has a
+recorded passing time, from an earlier run or this one, a device config gets further devices while
+it has more journeys waiting than devices.
+
+The recent passing times of each journey on each device config are kept between runs in
+`~/Library/Application Support/MobileJourneys/<display name>/journey-durations.json`, where
+`<display name>` is the first argument to `FrameworkConfig` in step 5, such as `MyApp UI Tests`,
+with any character a folder name can't hold replaced by an underscore. Delete the file to start
+again from no times.
+
 ### The run log
 
 Every run writes `run.log`, which holds every step's outcome and every failure with its full error,
 to `MobileJourneys/runs/<date>-<time>-<process id>/` under the system's temporary directory, and
 prints that path. Appium's `appium.log` is beside it.
+
+The log also shows how the runner used its devices: why it started each device or decided against
+one, with the estimates or the rule behind the decision; how many journeys each worker ran and how
+long its device took to start, against the start the runner expected, where it had one; and, for
+each journey, its expected length, where it had one, beside the time it took.
 
 ## Screenshots
 

@@ -17,7 +17,7 @@ public sealed class RunReporterTests
 		using var log = new TestRunLog();
 		var reporter = new ConsoleReporter(log.Log);
 
-		reporter.Interrupted();
+		reporter.ReportInterruption();
 
 		_ = reporter.Summarize().Should().Be(RunReporter.InterruptedExitCode);
 	}
@@ -28,7 +28,7 @@ public sealed class RunReporterTests
 		using var log = new TestRunLog();
 		var reporter = new ConsoleReporter(log.Log);
 
-		reporter.Fault(new InvalidOperationException("the server went away"));
+		reporter.ReportFault(new InvalidOperationException("the server went away"));
 
 		_ = reporter.Summarize().Should().Be(1);
 	}
@@ -38,9 +38,9 @@ public sealed class RunReporterTests
 	{
 		using var log = new TestRunLog();
 		var reporter = new ConsoleReporter(log.Log);
-		reporter.Fault(new InvalidOperationException("the server went away"));
+		reporter.ReportFault(new InvalidOperationException("the server went away"));
 
-		reporter.Interrupted();
+		reporter.ReportInterruption();
 
 		_ = reporter.Summarize().Should().Be(RunReporter.InterruptedExitCode);
 	}
@@ -51,9 +51,36 @@ public sealed class RunReporterTests
 		using var log = new TestRunLog();
 		var reporter = new ConsoleReporter(log.Log);
 
-		reporter.WorkerRetrying(TestDeviceConfigs.Android, 1, "its device stopped responding");
+		reporter.ReportWorkerRetrying(TestDeviceConfigs.Android, 1, "its device stopped responding");
 
 		_ = log.Text.Should().Contain("retrying: its device stopped responding");
+	}
+
+	[Test]
+	public void AFinishedJourneyIsWrittenToTheRunLogWithItsExpectedDuration()
+	{
+		using var log = new TestRunLog();
+		var reporter = new ConsoleReporter(log.Log);
+		var testCase = new TestCase(TestDeviceConfigs.Ios, TestJourneys.Single("About"));
+
+		reporter.ReportJourneyCompleted(
+			new JourneyResult(testCase, true, TimeSpan.FromSeconds(47.7), "", null),
+			TimeSpan.FromSeconds(14.4)
+		);
+
+		_ = log.Text.Should().Contain("About passed in 47.7s, expected 14.4s");
+	}
+
+	[Test]
+	public void AFinishedJourneyWithNoExpectedDurationIsWrittenToTheRunLogWithItsDurationAlone()
+	{
+		using var log = new TestRunLog();
+		var reporter = new ConsoleReporter(log.Log);
+		var testCase = new TestCase(TestDeviceConfigs.Ios, TestJourneys.Single("About"));
+
+		reporter.ReportJourneyCompleted(new JourneyResult(testCase, true, TimeSpan.FromSeconds(47.7), "", null), null);
+
+		_ = log.Text.Should().EndWith("About passed in 47.7s" + Environment.NewLine);
 	}
 
 	[Test]
