@@ -9,6 +9,7 @@ using MobileJourneys.Framework;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Appium.Android;
+using OpenQA.Selenium.Interactions;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -262,6 +263,32 @@ public sealed partial record AndroidDeviceConfig(
 
 	internal override void PressHomeButton(AppiumDriver driver) =>
 		_ = driver.ExecuteScript("mobile: pressKey", new Dictionary<string, object> { ["keycode"] = 3 });
+
+	internal override void SwipeAcross(
+		AppiumDriver driver,
+		AppiumElement element,
+		int fromX,
+		int fromY,
+		int toX,
+		int toY
+	)
+	{
+		var at = element.Location;
+		var finger = new PointerInputDevice(PointerKind.Touch, "finger");
+		var sequence = new ActionSequence(finger, 0)
+			.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, at.X + fromX, at.Y + fromY, TimeSpan.Zero))
+			.AddAction(finger.CreatePointerDown(MouseButton.Left))
+			.AddAction(
+				finger.CreatePointerMove(
+					CoordinateOrigin.Viewport,
+					at.X + toX,
+					at.Y + toY,
+					TimeSpan.FromMilliseconds(300)
+				)
+			)
+			.AddAction(finger.CreatePointerUp(MouseButton.Left));
+		driver.PerformActions([sequence]);
+	}
 
 	internal override bool DismissKeyboard(AppiumDriver driver)
 	{
@@ -852,13 +879,26 @@ public sealed partial record AndroidDeviceConfig(
 		{
 			// A split forms only once the one before it has ended.
 			WaitUntilSplitHasEnded();
-			_ = RunAdbOrThrow(deviceId, "shell", "am", "start", "-W", "-a", "android.settings.SETTINGS");
-			_ = RunAdbOrThrow(deviceId, ["shell", "am", "start", "-W", .. BuildLauncherStartArguments(driver)]);
 			var taskId =
 				AppTaskId()
 				?? throw new InvalidOperationException(
 					$"{AppIdentifier} has no task on {deviceId} to put on the split screen."
 				);
+			// The split takes the task on top for its other half, so Settings goes on top last. Held to the wait budget
+			// rather than adb's usual limit, since a cold start on a busy emulator takes longer.
+			string[] startSettings = ["shell", "am", "start", "-W", "-a", "android.settings.SETTINGS"];
+			var started = ProcessRunner.RunWithResult(
+				AdbPath,
+				["-s", deviceId, .. startSettings],
+				(int)Math.Ceiling(WaitBudget.TotalSeconds)
+			);
+			if (started is not { ExitCode: 0 })
+			{
+				throw new InvalidOperationException(
+					$"adb {string.Join(' ', startSettings)} failed: {started?.Error.Trim() ?? "adb could not be started."}"
+				);
+			}
+
 			// The trailing 0 puts the app on the left half of the screen.
 			_ = RunAdbOrThrow(deviceId, [.. SplitScreenCommand, "moveToSideStage", taskId, "0"]);
 			WaitUntil(
@@ -927,7 +967,10 @@ public sealed partial record AndroidDeviceConfig(
 	/// <summary>Reads the id of the app's task out of <c>am stack list</c> output.</summary>
 	/// <param name="activityOutput">Standard output of <c>am stack list</c>.</param>
 	/// <param name="appId">The app's package name.</param>
-	/// <returns>The id of the first task whose base activity is the app's, or <c>null</c> when the app has none.</returns>
+	/// <returns>
+	/// The id of the first task whose base activity is the app's and that holds an activity, or <c>null</c> when the
+	/// app has none. A task its launcher entry left behind, with no activity, doesn't count.
+	/// </returns>
 	internal static int? ParseTaskId(string activityOutput, string appId) =>
 		StackTask()
 			.Matches(activityOutput)
@@ -935,7 +978,7 @@ public sealed partial record AndroidDeviceConfig(
 			.Select(static match => (int?)int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))
 			.FirstOrDefault();
 
-	[GeneratedRegex(@"taskId=(\d+): ([^/\s]+)/")]
+	[GeneratedRegex(@"taskId=(\d+): ([^/\s]+)/.*?topActivity=")]
 	private static partial Regex StackTask();
 
 	/// <summary>

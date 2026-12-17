@@ -2,6 +2,8 @@ using System.Text.Json;
 using AwesomeAssertions;
 using MobileJourneys.Viewer;
 using NUnit.Framework;
+using SixLabors.ImageSharp;
+using SixLabors.ImageSharp.PixelFormats;
 
 namespace MobileJourneys.Tests;
 
@@ -38,11 +40,50 @@ public sealed class ViewerManifestTests
 			.Should()
 			.Equal("Alpha/01 Step.png", "Alpha/02 Step.png", "Beta/01 Step.png");
 		_ = files
-			.GetProperty("versions")
+			.GetProperty("stored")
 			.EnumerateObject()
 			.Select(p => p.Name)
 			.Should()
 			.Equal("Alpha/01 Step.png", "Alpha/02 Step.png", "Beta/01 Step.png");
+	}
+
+	[Test]
+	public void BuildJsRecordsTheSizeOfEachStoredImage()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey"), PngBytes(30, 20));
+		storage.WriteBaseline(new(TestDeviceConfigs.Ios, "Journey", "02 Step", "Journey"), PngBytes(10, 40));
+		var definition = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation()],
+			[],
+			[],
+			[],
+			"Journey"
+		);
+		var config = new FrameworkConfig("Tests", [TestDeviceConfigs.Ios], [definition], 1) { Storage = storage };
+
+		var js = ViewerManifest.BuildJs(config);
+
+		const string Prefix = "window.MANIFEST = ";
+		using var manifest = JsonDocument.Parse(js[Prefix.Length..^1]);
+		var stored = manifest
+			.RootElement.GetProperty("files")
+			.GetProperty(TestDeviceConfigs.Ios.Name)
+			.GetProperty("stored");
+		_ = stored
+			.EnumerateObject()
+			.Select(p => (p.Name, p.Value.GetProperty("width").GetInt32(), p.Value.GetProperty("height").GetInt32()))
+			.Should()
+			.Equal(("Journey/01 Step.png", 30, 20), ("Journey/02 Step.png", 10, 40));
+	}
+
+	private static byte[] PngBytes(int width, int height)
+	{
+		using var image = new Image<Rgba32>(width, height);
+		using var stream = new MemoryStream();
+		image.SaveAsPng(stream);
+		return stream.ToArray();
 	}
 
 	[Test]

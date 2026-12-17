@@ -336,6 +336,21 @@ public sealed class AndroidDeviceConfigTests
 	public void ParseTaskIdFindsTheAppsTask() =>
 		_ = AndroidDeviceConfig.ParseTaskId(SplitStackList, "beer.beerbox").Should().Be(32);
 
+	/// <summary>
+	/// <c>am stack list</c> with the empty task a start through the app's launcher entry can leave behind listed before
+	/// the app's own task.
+	/// </summary>
+	private const string LauncherTaskLeftBehindStackList = """
+		RootTask id=14 bounds=[0,0][2076,2152] displayId=0 userId=0
+		  taskId=15: beer.beerbox/beer.beerbox.LauncherCat bounds=[0,0][2076,2152] userId=0 visible=false
+		  taskId=10: com.android.settings/com.android.settings.homepage.SettingsHomepageActivity bounds=[0,0][2076,2152] userId=0 visible=false topActivity=ComponentInfo{beer.beerbox/beer.beerbox.MainActivity}
+		  taskId=14: beer.beerbox/beer.beerbox.MainActivity bounds=[0,0][2076,2152] userId=0 visible=true topActivity=ComponentInfo{beer.beerbox/beer.beerbox.MainActivity}
+		""";
+
+	[Test]
+	public void ParseTaskIdSkipsTasksThatAreNotTheAppsOwn() =>
+		_ = AndroidDeviceConfig.ParseTaskId(LauncherTaskLeftBehindStackList, "beer.beerbox").Should().Be(14);
+
 	[Test]
 	public void ParseTaskIdIsNullWhenTheAppHasNoTask() =>
 		_ = AndroidDeviceConfig.ParseTaskId(SplitStackList, "com.example.other").Should().BeNull();

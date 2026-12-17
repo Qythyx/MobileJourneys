@@ -6,7 +6,8 @@ namespace MobileJourneys.Viewer;
 /// <summary>
 /// Builds the screenshot viewer's data manifest: the expected node tree (containers and
 /// their steps), each journey's path through it, and — per device config — the baselines
-/// present on disk, parsed failure artifacts, and extraneous files. Emitted as a
+/// present on disk, parsed failure artifacts, extraneous files, and each stored file's
+/// version and pixel size. Emitted as a
 /// JavaScript assignment so the viewer page can load it with a plain script tag from
 /// both the review server and the static filesystem.
 /// </summary>
@@ -15,10 +16,10 @@ internal static class ViewerManifest
 	private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
 
 	/// <summary>
-	/// The mask regions stored in each screenshot read so far, by its
-	/// <see cref="ScreenshotStorage.FileVersion"/>.
+	/// What each file read so far holds as an image, by its <see cref="ScreenshotStorage.FileVersion"/>:
+	/// null for a file that isn't a readable image.
 	/// </summary>
-	private static readonly ConcurrentDictionary<string, System.Drawing.Rectangle[]> StoredMasks = new();
+	private static readonly ConcurrentDictionary<string, StoredImage?> StoredImages = new();
 
 	/// <summary>Builds the manifest as a <c>window.MANIFEST = …;</c> JavaScript statement.</summary>
 	/// <param name="config">Framework configuration providing the journeys, device configs, and storage.</param>
@@ -81,21 +82,17 @@ internal static class ViewerManifest
 		);
 
 		var files = new Dictionary<string, object>();
-		// Pixel dimensions of a representative baseline per device config, so the page can size every
-		// screenshot thumbnail to one uniform box (the tallest device's aspect) — keeping node heights,
-		// and therefore the whole layout, identical across devices of one kind.
-		var dims = new Dictionary<string, object>();
 		foreach (var deviceConfig in config.DeviceConfigs)
 		{
 			var expected = new ExpectedScreenshots(config.Journeys, deviceConfig.IsFoldable);
 			var baselines = new List<string>();
 			var failures = new List<object>();
 			var extraneous = new List<string>();
-			(string Container, string File)? firstBaseline = null;
-			// Maps "container/file" → a token that changes only when that file changes, so the page
+			// Maps "container/file" to the file's pixel size, which the page sizes its thumbnail box by
+			// before the image loads, and to a token that changes only when the file changes, so the page
 			// can build cache-busting image URLs: unchanged files keep their URL (served from the
 			// browser cache with no request), a changed file gets a new URL and is refetched.
-			var versions = new Dictionary<string, string>(StringComparer.Ordinal);
+			var stored = new Dictionary<string, object>(StringComparer.Ordinal);
 			// The repository commits manifest.js, so a fixed order keeps it from churning between writes.
 			var storedFiles = config
 				.Storage.ListStoredFiles(deviceConfig)
@@ -103,7 +100,13 @@ internal static class ViewerManifest
 				.ThenBy(f => f.FileName, StringComparer.Ordinal);
 			foreach (var (container, fileName) in storedFiles)
 			{
-				versions[$"{container}/{fileName}"] = config.Storage.FileVersion(deviceConfig, container, fileName);
+				var image = ReadStoredImage(config.Storage, deviceConfig, container, fileName);
+				stored[$"{container}/{fileName}"] = new
+				{
+					version = config.Storage.FileVersion(deviceConfig, container, fileName),
+					width = image?.Width,
+					height = image?.Height,
+				};
 
 				if (!expected.IsExpected(container, fileName))
 				{
@@ -114,7 +117,6 @@ internal static class ViewerManifest
 				if (ArtifactNaming.IsBaseline(fileName))
 				{
 					baselines.Add($"{container}/{fileName}");
-					firstBaseline ??= (container, fileName);
 					continue;
 				}
 
@@ -152,16 +154,8 @@ internal static class ViewerManifest
 				baselines,
 				failures,
 				extraneous,
-				versions,
+				stored,
 			};
-
-			if (
-				firstBaseline is { } fb
-				&& TryReadDimensions(config.Storage, deviceConfig, fb.Container, fb.File) is { } size
-			)
-			{
-				dims[deviceConfig.Name] = new { w = size.Width, h = size.Height };
-			}
 		}
 
 		var manifest = new
@@ -171,7 +165,6 @@ internal static class ViewerManifest
 			nodes,
 			journeys,
 			files,
-			dims,
 		};
 		return $"window.MANIFEST = {JsonSerializer.Serialize(manifest, SerializerOptions)};";
 	}
@@ -186,12 +179,7 @@ internal static class ViewerManifest
 	private static object[] ReadComparedMasks(ScreenshotStorage storage, TestStep testStep) =>
 		[
 			.. new[] { ArtifactNaming.NewFileName(testStep), ArtifactNaming.BaselineFileName(testStep) }
-				.SelectMany(file =>
-					StoredMasks.GetOrAdd(
-						storage.FileVersion(testStep.Config, testStep.Container, file),
-						_ => ReadStoredMasks(storage, testStep.Config, testStep.Container, file)
-					)
-				)
+				.SelectMany(file => ReadStoredImage(storage, testStep.Config, testStep.Container, file)?.Masks ?? [])
 				.Select(r => new
 				{
 					x = r.X,
@@ -202,35 +190,40 @@ internal static class ViewerManifest
 		];
 
 	/// <summary>
-	/// Reads the mask regions stored in a screenshot's PNG metadata without decoding its pixels.
-	/// Returns none if the file is missing, empty, or not a readable image.
+	/// Reads a stored file's pixel size and the mask regions stored in its PNG metadata, without
+	/// decoding its pixels. Returns null if the file is missing, empty, or not a readable image.
 	/// </summary>
-	/// <param name="storage">Storage to read the screenshot from.</param>
-	/// <param name="config">The device config the screenshot belongs to.</param>
-	/// <param name="container">Container path holding the screenshot.</param>
-	/// <param name="fileName">The screenshot's filename.</param>
-	private static System.Drawing.Rectangle[] ReadStoredMasks(
+	/// <param name="storage">Storage to read the file from.</param>
+	/// <param name="config">The device config the file belongs to.</param>
+	/// <param name="container">Container path holding the file.</param>
+	/// <param name="fileName">The file's name.</param>
+	private static StoredImage? ReadStoredImage(
 		ScreenshotStorage storage,
 		DeviceConfig config,
 		string container,
 		string fileName
-	)
-	{
-		var bytes = storage.ReadFile(config, container, fileName);
-		if (bytes is null or { Length: 0 })
-		{
-			return [];
-		}
+	) =>
+		StoredImages.GetOrAdd(
+			storage.FileVersion(config, container, fileName),
+			_ =>
+			{
+				var bytes = storage.ReadFile(config, container, fileName);
+				if (bytes is null or { Length: 0 })
+				{
+					return null;
+				}
 
-		try
-		{
-			return ImageHelpers.GetMaskMetadata(SixLabors.ImageSharp.Image.Identify(bytes).Metadata);
-		}
-		catch (SixLabors.ImageSharp.ImageFormatException)
-		{
-			return [];
-		}
-	}
+				try
+				{
+					var info = SixLabors.ImageSharp.Image.Identify(bytes);
+					return new(info.Width, info.Height, ImageHelpers.GetMaskMetadata(info.Metadata));
+				}
+				catch (SixLabors.ImageSharp.ImageFormatException)
+				{
+					return null;
+				}
+			}
+		);
 
 	/// <summary>
 	/// Reads the failure text written beside a step that failed without producing a screenshot.
@@ -282,35 +275,9 @@ internal static class ViewerManifest
 		}
 	}
 
-	/// <summary>
-	/// Reads a screenshot's pixel dimensions from its PNG header (no full decode). Returns
-	/// <c>null</c> if the file is missing, empty, or not a readable image.
-	/// </summary>
-	/// <param name="storage">Storage to read the screenshot from.</param>
-	/// <param name="config">The device config the screenshot belongs to.</param>
-	/// <param name="container">Container path holding the screenshot.</param>
-	/// <param name="fileName">The screenshot's filename.</param>
-	private static (int Width, int Height)? TryReadDimensions(
-		ScreenshotStorage storage,
-		DeviceConfig config,
-		string container,
-		string fileName
-	)
-	{
-		var bytes = storage.ReadFile(config, container, fileName);
-		if (bytes is null or { Length: 0 })
-		{
-			return null;
-		}
-
-		try
-		{
-			var info = SixLabors.ImageSharp.Image.Identify(bytes);
-			return (info.Width, info.Height);
-		}
-		catch (SixLabors.ImageSharp.ImageFormatException)
-		{
-			return null;
-		}
-	}
+	/// <summary>A stored image's pixel size and the mask regions stored in it.</summary>
+	/// <param name="Width">The image's width in pixels.</param>
+	/// <param name="Height">The image's height in pixels.</param>
+	/// <param name="Masks">The mask regions stored in the image's PNG metadata.</param>
+	private sealed record StoredImage(int Width, int Height, System.Drawing.Rectangle[] Masks);
 }

@@ -145,6 +145,32 @@ public sealed record IosDeviceConfig(
 	internal override void PressHomeButton(AppiumDriver driver) =>
 		_ = driver.ExecuteScript("mobile: pressButton", new Dictionary<string, object> { ["name"] = "home" });
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Drags from the element rather than through W3C actions: on the inner screen of a simulator that folds,
+	/// touches placed by screen coordinates never reach the app, while gestures relative to an element do.
+	/// </remarks>
+	internal override void SwipeAcross(
+		AppiumDriver driver,
+		AppiumElement element,
+		int fromX,
+		int fromY,
+		int toX,
+		int toY
+	) =>
+		_ = driver.ExecuteScript(
+			"mobile: dragFromToForDuration",
+			new Dictionary<string, object>
+			{
+				["element"] = element.Id,
+				["fromX"] = fromX,
+				["fromY"] = fromY,
+				["toX"] = toX,
+				["toY"] = toY,
+				["duration"] = 0.3,
+			}
+		);
+
 	internal override bool DismissKeyboard(AppiumDriver driver)
 	{
 		// HideKeyboard() is unreliable on iOS 26+ — it may silently fail
@@ -533,7 +559,7 @@ public sealed record IosDeviceConfig(
 	/// <summary>
 	/// Reads the runtime of <paramref name="platformVersion"/> that holds a simulator named
 	/// <paramref name="simulatorName"/> out of <c>simctl list devices -j</c>. One version can have several runtimes,
-	/// such as one for a single device model beside the general one.
+	/// such as one for a single device model beside the general one, named like <c>iOS-27-2-iPhone19-4</c>.
 	/// </summary>
 	/// <param name="simctlJson">The command's output.</param>
 	/// <param name="platformVersion">The iOS version, e.g. <c>26.2</c>.</param>
@@ -549,13 +575,13 @@ public sealed record IosDeviceConfig(
 	)
 	{
 		using var document = JsonDocument.Parse(simctlJson);
-		var suffix = $".iOS-{platformVersion.Replace('.', '-')}";
+		var version = $".iOS-{platformVersion.Replace('.', '-')}";
 		SimulatorRuntime[] runtimes =
 		[
 			.. document
 				.RootElement.GetProperty("devices")
 				.EnumerateObject()
-				.Where(runtime => runtime.Name.EndsWith(suffix, StringComparison.Ordinal))
+				.Where(runtime => IsOfVersion(runtime.Name))
 				.Select(static runtime => new SimulatorRuntime(
 					runtime.Name,
 					runtime
@@ -572,6 +598,14 @@ public sealed record IosDeviceConfig(
 		];
 		return runtimes.FirstOrDefault(runtime => runtime.ByName.ContainsKey(simulatorName))
 			?? runtimes.FirstOrDefault();
+
+		// A device model's runtime adds its model after the version; a point release adds a number.
+		bool IsOfVersion(string runtimeName)
+		{
+			var at = runtimeName.IndexOf(version, StringComparison.Ordinal);
+			var rest = at < 0 ? null : runtimeName[(at + version.Length)..];
+			return rest is "" || (rest is ['-', var next, ..] && char.IsLetter(next));
+		}
 	}
 
 	/// <inheritdoc/>

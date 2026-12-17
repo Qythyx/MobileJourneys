@@ -664,27 +664,20 @@ public sealed class TestDriver(
 	private Rectangle BelowNotificationMask(Image image) =>
 		new(0, Config.NotificationBannerBottom, image.Width, image.Height - Config.NotificationBannerBottom);
 
-	/// <summary>Performs a single-finger swipe from (startX, startY) to (endX, endY) in viewport coordinates.</summary>
-	public void SwipeScreen(int startX, int startY, int endX, int endY)
-	{
-		var finger = new PointerInputDevice(PointerKind.Touch, "finger");
-		var sequence = new ActionSequence(finger, 0);
-
-		_ = sequence.AddAction(finger.CreatePointerMove(CoordinateOrigin.Viewport, startX, startY, TimeSpan.Zero));
-		_ = sequence.AddAction(finger.CreatePointerDown(MouseButton.Left));
-		_ = sequence.AddAction(
-			finger.CreatePointerMove(CoordinateOrigin.Viewport, endX, endY, TimeSpan.FromMilliseconds(300))
-		);
-		_ = sequence.AddAction(finger.CreatePointerUp(MouseButton.Left));
-
-		App.PerformActions([sequence]);
-	}
+	/// <summary>Swipes a single finger across an element, between two points given relative to its top-left corner.</summary>
+	/// <param name="element">The element swiped across.</param>
+	/// <param name="fromX">Where the finger goes down, from the element's left edge.</param>
+	/// <param name="fromY">Where the finger goes down, from the element's top edge.</param>
+	/// <param name="toX">Where the finger lifts, from the element's left edge.</param>
+	/// <param name="toY">Where the finger lifts, from the element's top edge.</param>
+	public void SwipeAcross(AppiumElement element, int fromX, int fromY, int toX, int toY) =>
+		Config.SwipeAcross(App, element, fromX, fromY, toX, toY);
 
 	/// <summary>Swipes left on the given scrollable element.</summary>
-	public void SwipeLeft(string onElementId) => SwipeOnElement(onElementId, "left");
+	public void SwipeLeft(string onElementId) => SwipeAcross(onElementId, true);
 
 	/// <summary>Swipes right on the given scrollable element.</summary>
-	public void SwipeRight(string onElementId) => SwipeOnElement(onElementId, "right");
+	public void SwipeRight(string onElementId) => SwipeAcross(onElementId, false);
 
 	/// <summary>
 	/// Finishes typing: the keyboard goes and the input is left, by the keyboard's own key where the
@@ -701,31 +694,16 @@ public sealed class TestDriver(
 	/// <summary>Opens an in-app deep link via mobile: deepLink (Android) or App.OpenUrl (iOS).</summary>
 	public void OpenDeepLink(string url) => Config.OpenDeepLink(App, url);
 
-	private void SwipeOnElement(string automationId, string direction)
+	private void SwipeAcross(string automationId, bool toLeft)
 	{
-		// Use a gesture-based swipe constrained to the element's bounds. This is more reliable
-		// than mobile: swipeGesture/swipe which can behave inconsistently with MAUI views.
-		// Target the upper third of the element to reliably hit the scrollable area (e.g., the
-		// image portion of a carousel item rather than the text details below).
+		// Across the upper third of the element, to hit its scrollable area (e.g., the image of a carousel item
+		// rather than the text details below).
 		var element = FindElement(automationId);
-		var location = element.Location;
 		var size = element.Size;
-		var centerY = location.Y + (int)(size.Height * 0.35);
-
-		int startX;
-		int endX;
-		if (direction == "left")
-		{
-			startX = location.X + (int)(size.Width * 0.8);
-			endX = location.X + (int)(size.Width * 0.2);
-		}
-		else
-		{
-			startX = location.X + (int)(size.Width * 0.2);
-			endX = location.X + (int)(size.Width * 0.8);
-		}
-
-		SwipeScreen(startX, centerY, endX, centerY);
+		var y = (int)(size.Height * 0.35);
+		var near = (int)(size.Width * 0.2);
+		var far = (int)(size.Width * 0.8);
+		SwipeAcross(element, toLeft ? far : near, y, toLeft ? near : far, y);
 	}
 
 	/// <summary>Dismisses any visible alert; no-op when none is shown.</summary>

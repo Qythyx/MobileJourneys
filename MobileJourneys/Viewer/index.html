@@ -19,6 +19,7 @@
 			--pending: #ffd54a;
 			--ok: #58c877;
 			--border: #333947;
+			--shot-h: 260px;
 		}
 
 		* {
@@ -463,18 +464,18 @@
 			margin-top: 10px;
 		}
 
+		/* Every thumbnail has one height, and the width its screenshot's shape gives it: --aspect, its
+		   width over its height, is set from the manifest so the layout doesn't shift as images load. A
+		   thumbnail with no known size, such as "no baseline yet", gets a phone's shape. */
 		.shot {
-			width: 120px;
+			width: calc(var(--shot-h) * var(--aspect, 0.46));
 			flex: none;
 			position: relative;
 		}
 
-		/* One uniform box for every thumbnail (height set from the tallest device's aspect via --shot-h),
-		   so a node's size — and thus the whole layout — is identical across devices; object-fit keeps
-		   each screenshot whole, letterboxing where a device's aspect differs. */
 		.shot img {
 			width: 100%;
-			height: var(--shot-h, 240px);
+			height: var(--shot-h);
 			object-fit: contain;
 			display: block;
 			border-radius: 5px;
@@ -512,6 +513,13 @@
 		}
 
 
+		/* The followed step: a ring around the whole thumbnail, outside the image's own failed, new or
+		   passed outline. */
+		.shot.followed {
+			border-radius: 6px;
+			box-shadow: 0 0 0 calc(3px * var(--inv)) var(--accent);
+		}
+
 		.shot .cap {
 			color: var(--muted);
 			margin-top: 2px;
@@ -535,7 +543,7 @@
 			display: flex;
 			align-items: center;
 			justify-content: center;
-			height: var(--shot-h, 240px);
+			height: var(--shot-h);
 			border: 1px dashed var(--border);
 			border-radius: 5px;
 			color: var(--muted);
@@ -1090,6 +1098,12 @@
 			let resolved = null;     // a failure just cleared (rerun passed / accepted / discarded), shown in place
 			let zoomed = false;      // the z view is open
 			let stepNav = null;      // { container, step, journeys } ← / → last moved to, and the journeys it keeps to
+			// { container, step, journeys } the user last selected or opened, which device switches keep
+			// showing wherever the device has it.
+			let followed = null;
+			// The followed step whose zoom view a switch to a device without it closed, so that switching to
+			// a device with it opens the zoom view again. Closing the zoom view any other way clears it.
+			let zoomClosedBySwitch = null;
 			let found = null;        // { name, path } of the journey or branch last found with /, which ← / → open from the graph
 			let picker = null;       // while the picker is open: what openPicker was given, its entries, and the active one
 			let chord = null, chordTimer = null, runEvents = null, clockTimer = null;
@@ -1120,10 +1134,11 @@
 				// A per-file version token makes an unchanged file's URL stable across device switches (so it
 				// serves from the browser cache) and a changed file's URL new (so it refetches). The server
 				// pairs the token with an immutable Cache-Control; a static file:// open has no such server.
-				const version = httpServed ? (filesFor(config).versions || {})[container + "/" + file] : null;
+				const version = httpServed ? storedFile(config, container, file)?.version : null;
 				return version ? base + "?v=" + encodeURIComponent(version) : base;
 			};
-			const filesFor = (cfg) => M.files[cfg] || { baselines: [], failures: [], extraneous: [] };
+			const filesFor = (cfg) => M.files[cfg] || { baselines: [], failures: [], extraneous: [], stored: {} };
+			const storedFile = (cfg, container, file) => filesFor(cfg).stored[container + "/" + file];
 			const baselineSet = (cfg) => new Set(filesFor(cfg).baselines);
 			const hasBaseline = (baselines, f) => baselines.has(f.container + "/" + f.step + ".png");
 			// A capture of a step with no baseline: nothing was compared, and accepting it makes it the baseline.
@@ -1183,6 +1198,7 @@
 				selected = index;
 				const f = currentFailures()[index];
 				selectedKey = f ? failureKey(f) : null;
+				if (f) { followed = { container: f.container, step: f.step, journeys: f.journeys }; }
 			}
 			// Re-find the selection after a re-scan. Gone from the list means it was resolved — accepted,
 			// discarded, or passed on a rerun — and the index it vacated now holds the next failure along,
@@ -1193,11 +1209,11 @@
 				const found = fails.findIndex((f) => failureKey(f) === selectedKey);
 				setSelected(found >= 0 ? found : Math.min(selected, fails.length - 1));
 			}
+			setSelected(selected);
 
 			const journeyContainers = (name) => M.journeys[name].containers;
 			const journeyEnd = (name) => journeyContainers(name)[journeyContainers(name).length - 1];
 			const runsOnSelectedConfig = (name) => M.journeys[name].configs.includes(config);
-			const journeysOfSelectedConfig = () => Object.keys(M.journeys).filter(runsOnSelectedConfig).join("\n");
 			const nodesOfSelectedConfig = () => {
 				const containers = new Set(Object.keys(M.journeys).filter(runsOnSelectedConfig).flatMap(journeyContainers));
 				return M.nodes.filter((n) => containers.has(n.path));
@@ -1222,15 +1238,6 @@
 			document.title = M.title + " — Screenshots";
 			$("#title").textContent = M.title;
 
-				// One thumbnail height for every device = the 120px shot width × the tallest device's
-				// aspect ratio, so node sizes (and the whole layout) match across devices.
-				(() => {
-					const aspects = M.configs
-						.map((c) => (M.dims && M.dims[c] ? M.dims[c].h / M.dims[c].w : 0))
-						.filter((a) => a > 0);
-					const boxH = aspects.length ? Math.round(120 * Math.max(...aspects)) : 240;
-					document.documentElement.style.setProperty("--shot-h", boxH + "px");
-				})();
 			const configSeg = $("#config-seg");
 			for (const cfg of M.configs) {
 				const b = document.createElement("button");
@@ -1266,23 +1273,47 @@
 				for (const menu of document.querySelectorAll(".rerun-menu.open")) { menu.classList.remove("open"); }
 			});
 
+			// The followed step stays shown on every device that has it: the zoom view stays open on it, and
+			// the graph centres on it at the same zoom, with its failure selected where it failed. A device
+			// without it closes the zoom view and fits the tree, and the step is still followed. Thumbnails
+			// follow their screenshots' shapes, so the graph's layout differs between devices.
 			function setConfig(next) {
-				// Capture the selected failure before switching, so it can stay selected on the new device.
-				const prev = selectedFailure();
-				const prevJourneys = journeysOfSelectedConfig();
+				const following = followed;
+				const keepZoom = zoomed || (zoomClosedBySwitch !== null && zoomClosedBySwitch === following);
+				const prevAspect = zoomed && following ? stepAspect(config, following) : null;
 				config = next;
 				resolved = null;
-				// Keep the same failure selected when this device fails at that same step too (so triaging a
-				// screen follows you device to device); otherwise select nothing.
-				setSelected(prev ? currentFailures().findIndex((x) => failureKey(x) === failureKey(prev)) : -1);
-				closeZoom();
-				render();
-				// Devices that run the same journeys share one tree layout, so the current pan/zoom shows the
-				// same region and only the screenshots change. Any other device gets a different tree.
-				if (journeysOfSelectedConfig() !== prevJourneys) {
-					if (selectedFailure()) { focusSelected(); } else { fitView(); }
+				const at = following ? stepOnSelectedConfig(following) : null;
+				if (keepZoom && at) {
+					const aspect = stepAspect(config, at);
+					if (!prevAspect || !aspect || Math.abs(aspect / prevAspect - 1) > 0.01) { resetZoom(); }
+					openStepZoom(at);
+				} else {
+					setSelected(at ? stepFailureIndex(at) : -1);
+					closeZoom();
+					render();
+					if (keepZoom) { zoomClosedBySwitch = following; }
 				}
+				followed = following;
+				const fig = at && $(`#world .shot[data-container="${cssEscape(at.container)}"][data-step="${cssEscape(at.step)}"]`);
+				if (fig) { centreOn(fig); } else { fitView(); }
 			}
+			// Width over height of the screenshot a step shows on `cfg`: its baseline, or the new capture of a
+			// step with none. Null when neither is stored.
+			const stepAspect = (cfg, at) => {
+				const capture = failureGroups(cfg)
+					.find((f) => f.container === at.container && f.step === at.step && f.kinds.new)?.kinds.new;
+				const size = storedFile(cfg, at.container, at.step + ".png") ?? (capture && storedFile(cfg, at.container, capture));
+				return size?.width ? size.width / size.height : null;
+			};
+			// `at` on the selected device, kept to the journeys of `at` that run here, or to every journey here
+			// through its box when none of them does. Null when no journey here reaches the step.
+			const stepOnSelectedConfig = (at) => {
+				if (!stepsOf(at.container).includes(at.step)) { return null; }
+				const kept = at.journeys.filter(runsOnSelectedConfig);
+				const journeys = kept.length > 0 ? kept : journeysThrough(at.container);
+				return journeys.length > 0 ? { container: at.container, step: at.step, journeys } : null;
+			};
 
 			// ---------- tree model ----------
 			function buildTree() {
@@ -1335,7 +1366,6 @@
 				if (nodeFails.some((f) => !isNewScreenshot(baselines, f))) { el.classList.add("has-fail"); }
 				else if (nodeFails.length > 0) { el.classList.add("has-new"); }
 				else if (n.extraFiles.length > 0) { el.classList.add("has-extra"); }
-				const sel = selectedFailure();
 				const resolvedHere = resolved && resolved.container === n.path;
 				if (resolvedHere && nodeFails.length === 0) { el.classList.add("resolved"); }
 				const foundHere = found !== null && found.path === n.path;
@@ -1365,10 +1395,10 @@
 					const stepFails = nodeFails.filter((f) => f.step === step);
 					const file = step + ".png";
 					const fig = shotFigure(n.path, file, step, baselines.has(n.path + "/" + file), stepFails, false);
-					// The selected failure is just highlighted here (a blue ring); its baseline/new/diff
+					// The followed step is just highlighted here (a blue ring); its baseline/new/diff
 					// panes and actions live in the zoom view (z / click), so every node stays thumbnail-
-					// sized regardless of which step is selected.
-					if (sel && sel.container === n.path && sel.step === step) { fig.classList.add("current"); }
+					// sized regardless of which step is followed.
+					if (followed && followed.container === n.path && followed.step === step) { fig.classList.add("followed"); }
 					if (resolvedHere && resolved.step === step && stepFails.length === 0) {
 						fig.classList.add("passed");
 						const ok = document.createElement("span");
@@ -1412,10 +1442,13 @@
 				}
 				let shown;
 				if (present || newCapture) {
+					const shownFile = present ? file : newCapture;
+					const size = storedFile(config, container, shownFile);
+					if (size?.width) { fig.style.setProperty("--aspect", size.width / size.height); }
 					shown = document.createElement("img");
 					shown.loading = "lazy";
 					shown.draggable = false;
-					shown.src = shotUrl(container, present ? file : newCapture);
+					shown.src = shotUrl(container, shownFile);
 					if (newCapture) { onArtifactError(shown); }
 				} else {
 					shown = document.createElement("div");
@@ -1454,21 +1487,33 @@
 				if (hasBaseline(baselineSet(config), f)) { kinds.push("baseline"); }
 				if (f.kinds.new) { kinds.push("new"); }
 				if (f.kinds.diff) { kinds.push("diff"); }
-				if (f.kinds.fail) { kinds.push("fail"); }
+				// A failure that left no image, such as a capture of another size, leaves an empty marker file instead.
+				if (f.kinds.fail && storedFile(config, f.container, f.kinds.fail)?.width) { kinds.push("fail"); }
 				return kinds;
 			}
 			const kindLabel = { baseline: "baseline", new: "new capture", diff: "diff (white = changed)", fail: "failure screenshot" };
 			const kindFile = (f, kind) => (kind === "baseline" ? f.step + ".png" : f.kinds[kind]);
 			// A changed screenshot needs no explanation: the header gives the diff and the panes show it.
-			// A new screenshot says what accepting it does. Any other failure is best served by the error
+			// A new screenshot, or one of another size than its baseline, says what accepting it does. Any other failure is best served by the error
 			// that caused it. A diff with no new capture is neither: the comparison ran, so saying it
 			// never got that far would be wrong, but there is nothing to accept.
 			function explainBlock(f) {
 				if (f.kinds.new) {
-					if (!isNewScreenshot(baselineSet(config), f)) { return null; }
 					const el = document.createElement("div");
 					el.className = "explain";
-					el.textContent = "New screenshot: this step has no baseline yet. Accept makes this capture its baseline; Discard deletes it.";
+					if (isNewScreenshot(baselineSet(config), f)) {
+						el.textContent = "New screenshot: this step has no baseline yet. Accept makes this capture its baseline; Discard deletes it.";
+						return el;
+					}
+					const size = (file) => {
+						const s = storedFile(config, f.container, file);
+						return s?.width ? `${s.width}×${s.height}` : null;
+					};
+					const captured = size(f.kinds.new);
+					const baseline = size(f.step + ".png");
+					if (!captured || !baseline || captured === baseline) { return null; }
+					el.textContent = `The new capture is ${captured} and the baseline ${baseline}, so they could not be `
+						+ "compared. Accept makes this capture its baseline; Discard deletes it.";
 					return el;
 				}
 				const el = document.createElement("pre");
@@ -1759,6 +1804,7 @@
 			// An extraneous file is on no journey, so there is nothing to step to or rerun.
 			function openFileZoom(container, file) {
 				stepNav = null;
+				followed = null;
 				resolved = null;
 				setSelected(-1);
 				render();
@@ -1771,6 +1817,7 @@
 			}
 
 			function closeZoom() {
+				zoomClosedBySwitch = null;
 				zoomed = false;
 				zoomStep = null;
 				stepNav = null;
@@ -1823,6 +1870,7 @@
 				&& f.step === at.step && f.journeys.some((j) => at.journeys.includes(j)));
 			function openStepZoom(at) {
 				stepNav = at;
+				followed = at;
 				const i = stepFailureIndex(at);
 				resolved = null;
 				setSelected(i);
@@ -2036,10 +2084,18 @@
 				const at = measure(), ns = fit(at);
 				animateTo(r.width / 2 - at.cx * ns, top + (r.height - top) / 2 - at.cy * ns, ns);
 			}
+			// Moves the graph so `el` is in the middle of its window, at the same zoom.
+			function centreOn(el) {
+				cancelAnimationFrame(animation);
+				const r = wrap.getBoundingClientRect(), er = el.getBoundingClientRect();
+				tx += r.left + r.width / 2 - (er.left + er.width / 2);
+				ty += r.top + r.height / 2 - (er.top + er.height / 2);
+				applyTransform();
+			}
 			function focusSelected() {
 				const f = selectedFailure();
 				if (!f) { return; }
-				const el = $(`#world .node[data-path="${cssEscape(f.container)}"] .shot.current`)
+				const el = $(`#world .node[data-path="${cssEscape(f.container)}"] .shot.followed`)
 					|| $(`#world .node[data-path="${cssEscape(f.container)}"]`);
 				if (el) { focusOn(el); }
 			}
@@ -2452,6 +2508,7 @@
 					pick: (match) => {
 						if (match) {
 							setSelected(-1);
+							followed = null;
 							render();
 						}
 					},
@@ -2473,7 +2530,7 @@
 			const HELP = [
 				["Global", [
 					["?", "show / hide this help"],
-					["1 … 4", "switch device"],
+					["1 … 9", "switch device"],
 					["[ / ]", "previous / next device"],
 					["f", "fit the whole tree to the window"],
 					["u", "reload the screenshots from disk"],

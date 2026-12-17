@@ -120,7 +120,11 @@ public sealed class IosDeviceConfigTests
 		      { "udid" : "AAAA", "name" : "iPhone 18 Pro", "state" : "Shutdown", "isAvailable" : true,
 		        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro" }
 		    ],
-		    "com.apple.CoreSimulator.SimRuntime.iPhoneDuo.iOS-27-2" : [
+		    "com.apple.CoreSimulator.SimRuntime.iOS-27-2-1" : [
+		      { "udid" : "CCCC", "name" : "iPhone Duo", "state" : "Shutdown", "isAvailable" : true,
+		        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" }
+		    ],
+		    "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4" : [
 		      { "udid" : "BBBB", "name" : "iPhone Duo", "state" : "Shutdown", "isAvailable" : true,
 		        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" }
 		    ]
@@ -133,7 +137,7 @@ public sealed class IosDeviceConfigTests
 		_ = IosDeviceConfig
 			.ParseSimulatorRuntime(DuoRuntimesList, "27.2", "iPhone Duo")!
 			.Id.Should()
-			.Be("com.apple.CoreSimulator.SimRuntime.iPhoneDuo.iOS-27-2");
+			.Be("com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4");
 
 	[Test]
 	public void ParseSimulatorRuntimeFallsBackToTheFirstRuntimeOfTheVersionWhenNoneHoldsTheName() =>

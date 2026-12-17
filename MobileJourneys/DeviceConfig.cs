@@ -189,6 +189,22 @@ public abstract record DeviceConfig(
 
 	internal abstract void PressHomeButton(AppiumDriver driver);
 
+	/// <summary>Swipes a single finger across an element, between two points given relative to its top-left corner.</summary>
+	/// <param name="driver">The driver.</param>
+	/// <param name="element">The element swiped across.</param>
+	/// <param name="fromX">Where the finger goes down, from the element's left edge.</param>
+	/// <param name="fromY">Where the finger goes down, from the element's top edge.</param>
+	/// <param name="toX">Where the finger lifts, from the element's left edge.</param>
+	/// <param name="toY">Where the finger lifts, from the element's top edge.</param>
+	internal abstract void SwipeAcross(
+		AppiumDriver driver,
+		AppiumElement element,
+		int fromX,
+		int fromY,
+		int toX,
+		int toY
+	);
+
 	#endregion Driver capabilities / Appium scripting
 
 	#region Host reachability
