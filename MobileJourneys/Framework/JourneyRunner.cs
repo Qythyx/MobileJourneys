@@ -18,12 +18,11 @@ internal static class JourneyRunner
 		var stopwatch = Stopwatch.StartNew();
 		reporter.ReportJourneyStarting(config, worker, journey.Name);
 
-		var totalSteps = journey.Steps.Length + 1;
-
 		// Starting the journey is the first step's action, so a journey that cannot start fails on that
 		// step and leaves its failure artifacts, which are all the viewer and --rerun see.
 		var steps = new List<(
 			int Number,
+			string Container,
 			string Name,
 			Action Execute,
 			string[] MaskElements,
@@ -33,6 +32,7 @@ internal static class JourneyRunner
 		{
 			(
 				1,
+				journey.ContainerForStep(1),
 				journey.InitialName,
 				() =>
 				{
@@ -41,7 +41,15 @@ internal static class JourneyRunner
 					config.SetSystemTheme(deviceId, config.IsLightTheme);
 					var prepared = driver.Backend?.PrepareFor(journey.Root.Scenario) ?? journey.Root.Scenario;
 					driver.ClearAppLogs();
-					driver.RelaunchApp(prepared);
+					if (journey.Root is FoldableJourneyDefinition foldable)
+					{
+						driver.RelaunchAppOnScreen(prepared, foldable.StartingScreen);
+					}
+					else
+					{
+						driver.RelaunchApp(prepared);
+					}
+
 					ProcessExpectations(driver, journey.Root.InitialExpect);
 				},
 				journey.Root.InitialMaskElements,
@@ -49,12 +57,12 @@ internal static class JourneyRunner
 				null
 			),
 		};
-		for (var i = 0; i < journey.Steps.Length; i++)
+		foreach (var (number, container, step) in journey.NumberStepsRunningOn(driver.Config.IsFoldable))
 		{
-			var step = journey.Steps[i];
 			steps.Add(
 				(
-					steps.Count + 1,
+					number,
+					container,
 					step.Name,
 					() =>
 					{
@@ -68,21 +76,18 @@ internal static class JourneyRunner
 			);
 		}
 
+		var totalSteps = steps.Count;
+
 		// A step whose screenshot differs leaves the journey on the screen it expected, so the steps
 		// after it still run and each says what it found. A step that threw has lost the app: the
 		// screen it left is not the one the next step expects, so every step after it would fail too,
 		// each spending the whole wait budget on something that is not coming.
 		var failures = new List<JourneyFailureException>();
 		var stepsRun = 0;
-		foreach (var (number, name, execute, maskElements, prefetchMasks, journeyStep) in steps)
+		foreach (var (number, container, name, execute, maskElements, prefetchMasks, journeyStep) in steps)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			var testStep = new TestStep(
-				driver.Config,
-				journey.ContainerForStep(number),
-				Journey.FormatStepName(number, name),
-				journey.Name
-			);
+			var testStep = new TestStep(driver.Config, container, Journey.FormatStepName(number, name), journey.Name);
 			var stepPassed = true;
 			Exception? error = null;
 			string? detail = null;

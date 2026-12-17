@@ -1194,7 +1194,14 @@
 				setSelected(found >= 0 ? found : Math.min(selected, fails.length - 1));
 			}
 
-			const journeyEnd = (name) => M.journeys[name][M.journeys[name].length - 1];
+			const journeyContainers = (name) => M.journeys[name].containers;
+			const journeyEnd = (name) => journeyContainers(name)[journeyContainers(name).length - 1];
+			const runsOnSelectedConfig = (name) => M.journeys[name].configs.includes(config);
+			const journeysOfSelectedConfig = () => Object.keys(M.journeys).filter(runsOnSelectedConfig).join("\n");
+			const nodesOfSelectedConfig = () => {
+				const containers = new Set(Object.keys(M.journeys).filter(runsOnSelectedConfig).flatMap(journeyContainers));
+				return M.nodes.filter((n) => containers.has(n.path));
+			};
 			// A journey that ends in a box and has that box's name is already named by the box's path.
 			const isNamedByBox = (journey, container) =>
 				journeyEnd(journey) === container && journey === nodeNameOf(container);
@@ -1207,7 +1214,7 @@
 				}
 				return ends;
 			})();
-			const chipsFor = (path) => (journeyEnds.get(path) || []).filter((j) => !isNamedByBox(j, path));
+			const chipsFor = (path) => (journeyEnds.get(path) || []).filter((j) => runsOnSelectedConfig(j) && !isNamedByBox(j, path));
 			const stepPathText = (at) => [...at.container.split("/"), at.step].join(" › ");
 			const unnamedJourneys = (at) => at.journeys.filter((j) => !isNamedByBox(j, at.container));
 
@@ -1262,6 +1269,7 @@
 			function setConfig(next) {
 				// Capture the selected failure before switching, so it can stay selected on the new device.
 				const prev = selectedFailure();
+				const prevJourneys = journeysOfSelectedConfig();
 				config = next;
 				resolved = null;
 				// Keep the same failure selected when this device fails at that same step too (so triaging a
@@ -1269,14 +1277,17 @@
 				setSelected(prev ? currentFailures().findIndex((x) => failureKey(x) === failureKey(prev)) : -1);
 				closeZoom();
 				render();
-				// No focusSelected: the tree layout is identical across devices, so keeping the current
-				// pan/zoom shows the same region — only the screenshots change.
+				// Devices that run the same journeys share one tree layout, so the current pan/zoom shows the
+				// same region and only the screenshots change. Any other device gets a different tree.
+				if (journeysOfSelectedConfig() !== prevJourneys) {
+					if (selectedFailure()) { focusSelected(); } else { fitView(); }
+				}
 			}
 
 			// ---------- tree model ----------
 			function buildTree() {
 				const nodes = new Map();
-				for (const n of M.nodes) {
+				for (const n of nodesOfSelectedConfig()) {
 					nodes.set(n.path, { ...n, children: [], extraFiles: [], orphan: false });
 				}
 				for (const path of filesFor(config).extraneous) {
@@ -1769,8 +1780,8 @@
 
 			// ---------- stepping through a journey (← / →) ----------
 			const stepsOf = (container) => (M.nodes.find((n) => n.path === container) || { steps: [] }).steps;
-			const journeyPath = (name) => M.journeys[name].flatMap((c) => stepsOf(c).map((step) => ({ container: c, step })));
-			const journeysThrough = (container) => Object.keys(M.journeys).filter((name) => M.journeys[name].includes(container));
+			const journeyPath = (name) => journeyContainers(name).flatMap((c) => stepsOf(c).map((step) => ({ container: c, step })));
+			const journeysThrough = (container) => Object.keys(M.journeys).filter((name) => runsOnSelectedConfig(name) && journeyContainers(name).includes(container));
 			// The step `delta` away along every one of `journeys`, or null where one of them ends or they part.
 			function stepAlong(journeys, at, delta) {
 				const targets = journeys.map((name) => {
@@ -1800,7 +1811,7 @@
 				openStepZoom({ ...next, journeys });
 			}
 			function openFound(delta) {
-				const isJourney = M.journeys[found.name] !== undefined && journeyEnd(found.name) === found.path;
+				const isJourney = M.journeys[found.name] !== undefined && runsOnSelectedConfig(found.name) && journeyEnd(found.name) === found.path;
 				const steps = isJourney
 					? journeyPath(found.name)
 					: stepsOf(found.path).map((step) => ({ container: found.path, step }));
@@ -2431,7 +2442,7 @@
 					noMatch: "no journey or branch matches",
 					// Every box, and every journey whose box is named otherwise, as its chip is.
 					matches: (query) => (query === "" ? [] : namesMatching(
-						M.nodes
+						nodesOfSelectedConfig()
 							.flatMap((n) => [n.name, ...chipsFor(n.path)].map((name) => ({ name, path: n.path, where: name === n.path ? null : n.path })))
 							.sort((a, b) => a.path.localeCompare(b.path)),
 						query

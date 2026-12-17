@@ -191,29 +191,12 @@ public sealed partial record AndroidDeviceConfig(
 		// run left set.
 		_ = Shell(driver, "cmd", ["locale", "set-app-locales", AppIdentifier, "--locales", AppLocale.Name]);
 
-		// Several are enabled when an app switching its launcher entry stopped between enabling one and disabling the
-		// other; a tap on either icon starts the app then, so the first will do.
-		var entry = ListEnabledLauncherEntries(driver) switch
-		{
-			[var first, ..] => first,
-			[] => throw new InvalidOperationException(
-				$"{AppIdentifier} has no launcher entry enabled, so a tap on its home-screen icon could not start it."
-			),
-		};
-
-		// Started as a tap on the home-screen icon starts it, so a journey goes through whatever the app puts behind its
-		// launcher entry. The entry is named because Android refuses a start that gives only the package and the launcher
-		// intent.
 		List<string> amArgs =
 		[
 			"start-activity",
 			// Stops the app first, so every journey starts it afresh.
 			"-S",
-			"-n",
-			$"{AppIdentifier}/{entry}",
-			.. LauncherIntent,
-			"-f",
-			LauncherFlags,
+			.. BuildLauncherStartArguments(driver),
 		];
 
 		// Android has no way to hand an app environment variables, so it travels as an intent extra.
@@ -224,6 +207,38 @@ public sealed partial record AndroidDeviceConfig(
 
 		_ = Shell(driver, "am", amArgs);
 	}
+
+	/// <summary>
+	/// Builds the <c>am start</c> arguments that start the app as a tap on its home-screen icon does, so that a journey
+	/// goes through whatever the app puts behind its launcher entry.
+	/// </summary>
+	/// <param name="driver">The Appium session on the device.</param>
+	/// <returns>The arguments naming the app's launcher entry, intent and flags.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the app has no launcher entry enabled.</exception>
+	private string[] BuildLauncherStartArguments(AppiumDriver driver) =>
+		[
+			// The entry is named because Android refuses a start that gives only the package and the launcher intent.
+			"-n",
+			$"{AppIdentifier}/{ChooseLauncherEntry(driver)}",
+			.. LauncherIntent,
+			"-f",
+			LauncherFlags,
+		];
+
+	/// <summary>Chooses the launcher entry a tap on the app's home-screen icon starts.</summary>
+	/// <param name="driver">The Appium session on the device.</param>
+	/// <returns>The entry's class name.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the app has no launcher entry enabled.</exception>
+	private string ChooseLauncherEntry(AppiumDriver driver) =>
+		// Several are enabled when an app switching its launcher entry stopped between enabling one and disabling the
+		// other; a tap on either icon starts the app then, so the first will do.
+		ListEnabledLauncherEntries(driver) switch
+		{
+			[var first, ..] => first,
+			[] => throw new InvalidOperationException(
+				$"{AppIdentifier} has no launcher entry enabled, so a tap on its home-screen icon could not start it."
+			),
+		};
 
 	internal override void TerminateApp(AppiumDriver driver) =>
 		_ = driver.ExecuteScript("mobile: terminateApp", new Dictionary<string, object> { ["appId"] = AppIdentifier });
@@ -376,7 +391,7 @@ public sealed partial record AndroidDeviceConfig(
 		{
 			try
 			{
-				var appBounds = AppBounds(driver.PageSource);
+				var appBounds = AppBounds(driver.PageSource, AppIdentifier);
 				capture.Mutate(x => x.Crop(appBounds));
 			}
 			catch
@@ -434,39 +449,77 @@ public sealed partial record AndroidDeviceConfig(
 	/// <exception cref="InvalidOperationException">Thrown when the output doesn't list exactly two displays.</exception>
 	internal static (string Inner, string Outer) ParseDisplayIds(string displayDump)
 	{
+		var (inner, outer) = FindFoldDisplays(displayDump);
+		return (inner.Groups[1].Value, outer.Groups[1].Value);
+	}
+
+	/// <summary>
+	/// Reads the camera cutout of the display in use on a phone that folds out of <c>dumpsys display</c>: the
+	/// outer display's when folded, otherwise the inner display's.
+	/// </summary>
+	/// <param name="displayDump">The output of <c>dumpsys display</c>.</param>
+	/// <param name="isFolded">Whether the phone is folded.</param>
+	/// <returns>
+	/// The display's <c>DisplayCutout{insets=…</c> text, as <see cref="FindStatusBarFault"/> takes it, or empty when
+	/// the display has no cutout.
+	/// </returns>
+	/// <exception cref="InvalidOperationException">Thrown when the output doesn't list exactly two displays.</exception>
+	internal static string ParseCutoutOfDisplayInUse(string displayDump, bool isFolded)
+	{
+		var (inner, outer) = FindFoldDisplays(displayDump);
+		return CutoutTop().Match((isFolded ? outer : inner).Groups[4].Value).Value;
+	}
+
+	/// <summary>
+	/// Finds the descriptions of the two displays of a phone that folds in <c>dumpsys display</c>: the larger
+	/// display is the inner screen, the smaller the outer.
+	/// </summary>
+	/// <param name="displayDump">The output of <c>dumpsys display</c>.</param>
+	/// <returns>The matches of <see cref="DisplayDevice"/> for the inner and outer displays.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the output doesn't list exactly two displays.</exception>
+	private static (Match Inner, Match Outer) FindFoldDisplays(string displayDump)
+	{
 		var displays = DisplayDevice()
 			.Matches(displayDump)
-			.Select(static match =>
-				(
-					Id: match.Groups[1].Value,
-					Area: int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)
-						* int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture)
-				)
+			.OrderByDescending(static match =>
+				int.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture)
+				* int.Parse(match.Groups[3].Value, CultureInfo.InvariantCulture)
 			)
-			.OrderByDescending(static display => display.Area)
 			.ToArray();
 		return displays is [var inner, var outer]
-			? (inner.Id, outer.Id)
+			? (inner, outer)
 			: throw new InvalidOperationException(
 				$"`dumpsys display` lists a display count of {displays.Length}, where a phone that folds has two."
 			);
 	}
 
-	[GeneratedRegex(@"DisplayDeviceInfo\{""[^""]*"": uniqueId=""local:(\d+)"", (\d+) x (\d+)")]
+	/// <summary>
+	/// A display's description in <c>dumpsys display</c>: its id, width, height and the rest of its line.
+	/// </summary>
+	[GeneratedRegex(@"DisplayDeviceInfo\{""[^""]*"": uniqueId=""local:(\d+)"", (\d+) x (\d+)(.*)")]
 	private static partial Regex DisplayDevice();
 
-	/// <summary>Reads the bounds of the app's window out of a page source: those of the first node under its root.</summary>
+	/// <summary>
+	/// Reads the bounds of the app's window out of a page source: those of the first node under its root that
+	/// belongs to the app, since a session that sees every window lists the system's windows beside it.
+	/// </summary>
 	/// <param name="pageSource">The session's page source.</param>
+	/// <param name="appId">The app's package name.</param>
 	/// <returns>The app's window, in screen pixels.</returns>
-	/// <exception cref="InvalidOperationException">Thrown when the root has no node under it with bounds.</exception>
-	internal static Rectangle AppBounds(string pageSource)
+	/// <exception cref="InvalidOperationException">Thrown when the root has no node of the app's with bounds.</exception>
+	internal static Rectangle AppBounds(string pageSource, string appId)
 	{
-		var bounds = XDocument.Parse(pageSource).Root?.Elements().FirstOrDefault()?.Attribute("bounds")?.Value;
+		var bounds = XDocument
+			.Parse(pageSource)
+			.Root?.Elements()
+			.FirstOrDefault(node => node.Attribute("package")?.Value == appId)
+			?.Attribute("bounds")
+			?.Value;
 		var match = NodeBounds().Match(bounds ?? string.Empty);
 		if (!match.Success)
 		{
 			throw new InvalidOperationException(
-				$"The first node under the page source's root has no bounds to read the app's window from: '{bounds}'."
+				$"The page source has no window of {appId} with bounds to read the app's window from: '{bounds}'."
 			);
 		}
 
@@ -640,7 +693,7 @@ public sealed partial record AndroidDeviceConfig(
 
 	/// <inheritdoc/>
 	public override void StartForwardingPort(string deviceId, int port) =>
-		RunAdbOrThrow(deviceId, "reverse", $"tcp:{port}", $"tcp:{port}");
+		_ = RunAdbOrThrow(deviceId, "reverse", $"tcp:{port}", $"tcp:{port}");
 
 	/// <inheritdoc/>
 	/// <remarks>
@@ -768,12 +821,159 @@ public sealed partial record AndroidDeviceConfig(
 
 	/// <inheritdoc/>
 	internal override FoldableScreen ReadScreen(AppiumDriver driver, string deviceId) =>
-		throw new NotImplementedException();
+		IsFolded(deviceId) ? FoldableScreen.Outer
+		: IsSplit(deviceId) ? FoldableScreen.Split
+		: FoldableScreen.Inner;
 
 	/// <inheritdoc/>
 	/// <remarks>Clears a lock screen the system can put up after a fold.</remarks>
-	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to) =>
-		throw new NotImplementedException();
+	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to)
+	{
+		if (from is FoldableScreen.Split)
+		{
+			// An app that has stopped on its own, such as by crashing, has no task left, and its stop ended the split.
+			if (AppTaskId() is { } taskId)
+			{
+				_ = RunAdbOrThrow(deviceId, [.. SplitScreenCommand, "exitSplitScreen", taskId]);
+			}
+
+			WaitUntilSplitHasEnded();
+		}
+
+		if ((from is FoldableScreen.Outer) != (to is FoldableScreen.Outer))
+		{
+			var fold = to is FoldableScreen.Outer;
+			_ = RunAdbOrThrow(deviceId, "emu", fold ? "fold" : "unfold");
+			WaitUntil(() => IsFolded(deviceId) == fold, $"{deviceId} did not {(fold ? "fold" : "unfold")}");
+			_ = RunAdbOrThrow(deviceId, "shell", "wm", "dismiss-keyguard");
+		}
+
+		if (to is FoldableScreen.Split)
+		{
+			// A split forms only once the one before it has ended.
+			WaitUntilSplitHasEnded();
+			_ = RunAdbOrThrow(deviceId, "shell", "am", "start", "-W", "-a", "android.settings.SETTINGS");
+			_ = RunAdbOrThrow(deviceId, ["shell", "am", "start", "-W", .. BuildLauncherStartArguments(driver)]);
+			var taskId =
+				AppTaskId()
+				?? throw new InvalidOperationException(
+					$"{AppIdentifier} has no task on {deviceId} to put on the split screen."
+				);
+			// The trailing 0 puts the app on the left half of the screen.
+			_ = RunAdbOrThrow(deviceId, [.. SplitScreenCommand, "moveToSideStage", taskId, "0"]);
+			WaitUntil(
+				() => ListSplitScreenPackages(deviceId).Contains(AppIdentifier),
+				$"{AppIdentifier} did not move to the split screen on {deviceId}"
+			);
+		}
+
+		string? AppTaskId() =>
+			ParseTaskId(RunAdbOrThrow(deviceId, "shell", "am", "stack", "list"), AppIdentifier)
+				?.ToString(CultureInfo.InvariantCulture);
+
+		void WaitUntilSplitHasEnded() =>
+			WaitUntil(() => !IsSplit(deviceId), $"The split screen on {deviceId} did not end");
+	}
+
+	/// <summary>
+	/// The <c>adb</c> arguments that reach the system's split-screen service; a command name and its arguments follow.
+	/// </summary>
+	private static readonly string[] SplitScreenCommand =
+	[
+		"shell",
+		"dumpsys",
+		"activity",
+		"service",
+		"SystemUIService",
+		"WMShell",
+		"splitscreen",
+	];
+
+	/// <summary>The package of the Settings app, which shares the split screen with the app.</summary>
+	private const string SettingsPackage = "com.android.settings";
+
+	private static bool IsFolded(string deviceId) =>
+		ParseIsFolded(RunAdbOrThrow(deviceId, "shell", "cmd", "device_state", "state"));
+
+	/// <summary>Checks whether the app or the Settings app is on the split screen, or still leaving it.</summary>
+	/// <param name="deviceId">The emulator.</param>
+	/// <returns>Whether either app has a window in multi-window mode.</returns>
+	private bool IsSplit(string deviceId) =>
+		ListSplitScreenPackages(deviceId).Overlaps([AppIdentifier, SettingsPackage]);
+
+	private static IReadOnlySet<string> ListSplitScreenPackages(string deviceId) =>
+		ParseMultiWindowPackages(RunAdbOrThrow(deviceId, "shell", "dumpsys", "window", "windows"));
+
+	/// <summary>
+	/// Reads whether a phone that folds is folded out of <c>cmd device_state state</c> output, from its committed
+	/// state. A half-open phone shows the inner screen, as an open one does.
+	/// </summary>
+	/// <param name="deviceStateOutput">Standard output of <c>cmd device_state state</c>.</param>
+	/// <returns>Whether the phone is folded.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the output has no committed state this reads.</exception>
+	internal static bool ParseIsFolded(string deviceStateOutput) =>
+		CommittedDeviceState().Match(deviceStateOutput).Groups[1].Value switch
+		{
+			"CLOSED" => true,
+			"OPENED" or "HALF_OPENED" => false,
+			_ => throw new InvalidOperationException(
+				$"`cmd device_state state` gives no committed state of a phone that folds: \"{deviceStateOutput.Trim()}\""
+			),
+		};
+
+	[GeneratedRegex(@"Committed state: DeviceState\{identifier=\d+, name='([^']*)'")]
+	private static partial Regex CommittedDeviceState();
+
+	/// <summary>Reads the id of the app's task out of <c>am stack list</c> output.</summary>
+	/// <param name="activityOutput">Standard output of <c>am stack list</c>.</param>
+	/// <param name="appId">The app's package name.</param>
+	/// <returns>The id of the first task whose base activity is the app's, or <c>null</c> when the app has none.</returns>
+	internal static int? ParseTaskId(string activityOutput, string appId) =>
+		StackTask()
+			.Matches(activityOutput)
+			.Where(match => match.Groups[2].Value == appId)
+			.Select(static match => (int?)int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture))
+			.FirstOrDefault();
+
+	[GeneratedRegex(@"taskId=(\d+): ([^/\s]+)/")]
+	private static partial Regex StackTask();
+
+	/// <summary>
+	/// Reads the packages with an activity window in multi-window mode, as the split screen puts them, out of
+	/// <c>dumpsys window windows</c> output.
+	/// </summary>
+	/// <param name="windowDump">Standard output of <c>dumpsys window windows</c>.</param>
+	/// <returns>The packages.</returns>
+	internal static IReadOnlySet<string> ParseMultiWindowPackages(string windowDump)
+	{
+		var packages = new HashSet<string>(StringComparer.Ordinal);
+		string? package = null;
+		foreach (var line in windowDump.Split('\n'))
+		{
+			if (WindowHeader().Match(line) is { Success: true } header)
+			{
+				package = header.Groups[1].Success ? header.Groups[1].Value : null;
+			}
+			else if (package is not null && FullConfigurationWindowingMode().Match(line) is { Success: true } mode)
+			{
+				if (mode.Groups[1].Value == "multi-window")
+				{
+					_ = packages.Add(package);
+				}
+
+				package = null;
+			}
+		}
+
+		return packages;
+	}
+
+	/// <summary>A window's first line in <c>dumpsys window windows</c>, with the package of an activity's window.</summary>
+	[GeneratedRegex(@"^\s*Window #\d+ Window\{\S+ u\d+ (?:([^/\s}]+)/)?")]
+	private static partial Regex WindowHeader();
+
+	[GeneratedRegex(@"^\s*mFullConfiguration=.*?\bmWindowingMode=([\w-]+)")]
+	private static partial Regex FullConfigurationWindowingMode();
 
 	private static bool IsRunning(int pid)
 	{
@@ -1126,7 +1326,8 @@ public sealed partial record AndroidDeviceConfig(
 	/// The second stage gives a device that started its home screen <paramref name="timeout"/> again
 	/// for its status bar to pass <see cref="FindStatusBarFault"/>, since Android is still laying the
 	/// status bar out when the home screen starts. It is faulty when the status bar has not passed by
-	/// then, or its camera cutout could still not be read.
+	/// then, or its camera cutout could still not be read. On a phone that folds, the cutout is that of
+	/// the display in use, since the inner display's is listed first even when folded.
 	/// </remarks>
 	internal override DeviceReadiness WaitUntilDeviceIsReady(
 		string deviceId,
@@ -1193,7 +1394,16 @@ public sealed partial record AndroidDeviceConfig(
 					&& !string.IsNullOrWhiteSpace(display.Output)
 				)
 				{
-					cutout = CutoutTop().Match(display.Output).Value;
+					try
+					{
+						cutout = IsFoldable
+							? ParseCutoutOfDisplayInUse(display.Output, IsFolded(deviceId))
+							: CutoutTop().Match(display.Output).Value;
+					}
+					catch (InvalidOperationException exception)
+					{
+						found = $"the camera cutout of its display in use could not be read: {exception.Message}";
+					}
 				}
 				else
 				{
@@ -1310,15 +1520,19 @@ public sealed partial record AndroidDeviceConfig(
 			.Where(static parts => parts is [_, "device" or "offline"])
 			.Select(static parts => parts[0].Trim());
 
-	private static void RunAdbOrThrow(string deviceId, params string[] arguments)
+	/// <summary>Runs <c>adb</c> on a device.</summary>
+	/// <param name="deviceId">The device.</param>
+	/// <param name="arguments">The arguments after the device.</param>
+	/// <returns>The command's standard output.</returns>
+	/// <exception cref="InvalidOperationException">Thrown when the command fails.</exception>
+	private static string RunAdbOrThrow(string deviceId, params string[] arguments)
 	{
 		var result = RunAdb(deviceId, arguments);
-		if (result is null || result.ExitCode != 0)
-		{
-			throw new InvalidOperationException(
+		return result is { ExitCode: 0 }
+			? result.Output
+			: throw new InvalidOperationException(
 				$"adb {string.Join(' ', arguments)} failed: {result?.Error.Trim() ?? "adb could not be started."}"
 			);
-		}
 	}
 
 	private static ProcessRunner.ShellResult<string>? RunAdb(string deviceId, params string[] arguments)

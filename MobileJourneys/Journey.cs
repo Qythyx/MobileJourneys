@@ -40,7 +40,10 @@ public sealed class Journey
 	public string InitialName => Root.InitialExpect[0].Label;
 
 	/// <summary>Returns the screenshot container path for a step.</summary>
-	/// <param name="stepNumber">1-based step number; 1 is the initial screenshot.</param>
+	/// <param name="stepNumber">
+	/// 1-based position of the step in the path; 1 is the initial screenshot. Not the screenshot's number, which skips
+	/// the steps that don't run on the device.
+	/// </param>
 	internal string ContainerForStep(int stepNumber) => StepContainers[stepNumber - 1];
 
 	/// <summary>The distinct screenshot container paths this journey's steps are stored under.</summary>
@@ -51,7 +54,7 @@ public sealed class Journey
 	/// that folds, and any other only on one that doesn't.
 	/// </summary>
 	/// <param name="deviceFolds">Whether the device folds.</param>
-	internal bool RunsOn(bool deviceFolds) => throw new NotImplementedException();
+	internal bool RunsOn(bool deviceFolds) => (Root is FoldableJourneyDefinition) == deviceFolds;
 
 	/// <summary>Formats a baseline filename stem from a 1-based step number and a name.</summary>
 	public static string FormatStepName(int number, string name) => $"{number:D2} {name}";
@@ -62,12 +65,27 @@ public sealed class Journey
 	/// the step before it.
 	/// </summary>
 	/// <param name="deviceFolds">Whether the device folds.</param>
-	public IEnumerable<(string Container, string StepName)> ExpectedStepLocations(bool deviceFolds)
+	public IEnumerable<(string Container, string StepName)> ExpectedStepLocations(bool deviceFolds) =>
+		NumberStepsRunningOn(deviceFolds)
+			.Select(numbered => (numbered.Container, FormatStepName(numbered.Number, numbered.Step.Name)))
+			.Prepend((ContainerForStep(1), FormatStepName(1, InitialName)));
+
+	/// <summary>
+	/// Numbers the steps after the initial screenshot that run on a device, as <see cref="ExpectedStepLocations"/>
+	/// describes, with the container each is stored under.
+	/// </summary>
+	/// <param name="deviceFolds">Whether the device folds.</param>
+	/// <returns>Each step that runs, with its screenshot number, starting at 2, and its container.</returns>
+	internal IEnumerable<(int Number, string Container, JourneyStep Step)> NumberStepsRunningOn(bool deviceFolds)
 	{
-		yield return (ContainerForStep(1), FormatStepName(1, InitialName));
+		var number = 2;
 		for (var i = 0; i < Steps.Length; i++)
 		{
-			yield return (ContainerForStep(i + 2), FormatStepName(i + 2, Steps[i].Name));
+			if (Steps[i].RunsOn(deviceFolds))
+			{
+				yield return (number, ContainerForStep(i + 2), Steps[i]);
+				number++;
+			}
 		}
 	}
 

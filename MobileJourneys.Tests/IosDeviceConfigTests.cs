@@ -113,6 +113,35 @@ public sealed class IosDeviceConfigTests
 	public void ParseSimulatorRuntimeReturnsNullForAnAbsentRuntime() =>
 		_ = IosDeviceConfig.ParseSimulatorRuntime(SimctlList, "18.0", "iPhone 17 Pro").Should().BeNull();
 
+	private const string DuoRuntimesList = """
+		{
+		  "devices" : {
+		    "com.apple.CoreSimulator.SimRuntime.iOS-27-2" : [
+		      { "udid" : "AAAA", "name" : "iPhone 18 Pro", "state" : "Shutdown", "isAvailable" : true,
+		        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-18-Pro" }
+		    ],
+		    "com.apple.CoreSimulator.SimRuntime.iPhoneDuo.iOS-27-2" : [
+		      { "udid" : "BBBB", "name" : "iPhone Duo", "state" : "Shutdown", "isAvailable" : true,
+		        "deviceTypeIdentifier" : "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo" }
+		    ]
+		  }
+		}
+		""";
+
+	[Test]
+	public void ParseSimulatorRuntimePrefersTheRuntimeHoldingTheNamedSimulator() =>
+		_ = IosDeviceConfig
+			.ParseSimulatorRuntime(DuoRuntimesList, "27.2", "iPhone Duo")!
+			.Id.Should()
+			.Be("com.apple.CoreSimulator.SimRuntime.iPhoneDuo.iOS-27-2");
+
+	[Test]
+	public void ParseSimulatorRuntimeFallsBackToTheFirstRuntimeOfTheVersionWhenNoneHoldsTheName() =>
+		_ = IosDeviceConfig
+			.ParseSimulatorRuntime(DuoRuntimesList, "27.2", "iPhone 18 Pro · worker 2")!
+			.Id.Should()
+			.Be("com.apple.CoreSimulator.SimRuntime.iOS-27-2");
+
 	[Test]
 	public void WorkerSimulatorNameDerivesFromTheBaseDevice() =>
 		_ = IosDeviceConfig.WorkerSimulatorName("iPhone 17 Pro", 2).Should().Be("iPhone 17 Pro · worker 2");

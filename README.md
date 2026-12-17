@@ -12,8 +12,11 @@ suite runs on. The tests are a plain console application that you run with `dotn
 - A small model for app flows, with branches for journeys that share their first steps, written in a
   compact DSL: `Branch("Menu", Step(Tap(id), Found(a)))`.
 - Built-in actions (`Tap`, `TypeText`, `SwipeLeft`/`SwipeRight`, `DismissAlert`, `DismissKeyboard`,
-  `TapAlertButton`, `TapNotification`, `InvertSystemTheme`, `SetSystemFontSize`, `None`) and
-  expectations (`Found`, `NotFound`, `FoundWithText`, `AlertFound`, `WaitForNotification`).
+  `TapAlertButton`, `TapNotification`, `InvertSystemTheme`, `SetSystemFontSize`, `SwitchScreen`,
+  `None`) and expectations (`Found`, `NotFound`, `FoundWithText`, `AlertFound`,
+  `WaitForNotification`).
+- Journeys of their own for phones that fold, which start on and switch between the outer, inner and
+  split screens.
 - Screenshot comparison with a per-device tolerance, and masks for elements that animate.
 - A runner that starts the simulators and emulators, runs the journeys on several devices at once,
   retries what a misbehaving device broke, and shows live progress.
@@ -23,12 +26,14 @@ suite runs on. The tests are a plain console application that you run with `dotn
 ## Requirements
 
 The runner runs on macOS and needs the .NET SDK and these tools. At start-up it checks for the ones
-your platforms need (for iOS, only that `xcrun` runs) and says how to install one that is missing.
+your platforms need (for iOS, that `xcrun` and `applesimutils` run) and says how to install one that
+is missing.
 
 | Tool                                                          | Needed for      | Install                                                                                                                                            |
 | ------------------------------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [Appium 2.x](https://appium.io/)                              | Every run       | `npm install -g appium@2` (with `node` and `npm` on the `PATH`)                                                                                    |
 | Xcode, with the iOS simulator runtime your device configs use | iOS devices     | Install Xcode from the App Store, and add runtimes in Xcode's Settings → Components                                                                |
+| [applesimutils](https://github.com/wix/AppleSimulatorUtils)   | iOS devices     | `brew tap wix/brew && brew trust --formula wix/brew/applesimutils && brew install applesimutils`                                                   |
 | Android SDK platform-tools (`adb`)                            | Android devices | Android Studio → SDK Manager → "Android SDK Platform-Tools", or [standalone download](https://developer.android.com/tools/releases/platform-tools) |
 | `ANDROID_HOME` set to the SDK                                 | Android devices | `export ANDROID_HOME=$HOME/Library/Android/sdk` (the usual macOS path)                                                                             |
 
@@ -88,7 +93,7 @@ step 5 gets `config` and `deviceId`. An app with no backend leaves out `IJourney
 ### 3. Define the device configs
 
 Each `DeviceConfig` is a **device config**: one kind of device (its model, theme and language) that
-every journey runs on.
+every journey for its kind of phone runs on.
 
 ```csharp
 public static class MyAppDeviceConfigs
@@ -151,6 +156,8 @@ public static class MyAppDeviceConfigs
   switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
   the small icon the app picks.
 - `WaitBudget` is how long each wait for the app may take.
+- `IsFoldable` marks a phone that folds, whose devices run journeys of their own; see
+  [Foldables](#foldables).
 
 The number of devices comes from `FrameworkConfig`'s `DeviceLimit`, set in step 5: how many
 simulators and emulators may run at once, shared between the device configs a run selects.
@@ -216,6 +223,9 @@ public static IReadOnlyList<JourneyDefinition> All => [Login, Home]; // replaces
 
 A journey is named after its field, or, in a definition with branches, after its childless `Branch`;
 names must be unique.
+
+`Definition` declares journeys for phones that don't fold. Journeys for a phone that folds are
+declared with `FoldableDefinition`, which [Foldables](#foldables) describes.
 
 ### 5. Write `Program.Main`
 
@@ -367,6 +377,93 @@ Run with `--review` to serve the viewer locally, where you can also act on what 
 - Rerun a journey for one device config, for every device config or for those where it failed.
 
 Press `?` in the page for its keyboard shortcuts.
+
+## Foldables
+
+A device config describes a phone that folds when it sets `IsFoldable`:
+`new AndroidDeviceConfig(...) { IsFoldable = true }`. On Android that is an emulator of a phone that
+folds, such as a Pixel Fold; on iOS it is the iPhone Duo simulator, the only one the framework
+supports, because it reads the Duo's inner screen width to tell which screen the app is on. The app
+can be on any of the phone's three screens, which `FoldableScreen` names: `Outer`, the small screen
+of the closed phone; `Inner`, the large screen of the open phone, which the app fills; and `Split`,
+the left half of the inner screen, with the Settings app on the right half.
+
+Journeys for a phone that folds are declared with `FoldableDefinition`, which takes the screen each
+of its journeys starts on, then the environment, the expectations for the first screen, the steps
+and the branches. Unlike `Definition`, it has no form that masks elements in the first screenshot. A
+`SwitchScreen` step moves the app to another screen and returns once it has settled there, so the
+step's expectations and screenshot see the new screen. Foldable definitions go in the same list as
+the other journey definitions:
+
+```csharp
+private static readonly FoldableJourneyDefinition HomeFromOuter = FoldableDefinition(
+    FoldableScreen.Outer,
+    new MyAppEnvironment { LoggedIn = true },
+    [Found("HomeScreen")],
+    [
+        Step(SwitchScreen(FoldableScreen.Inner), Found("HomeScreen")),
+        Step(SwitchScreen(FoldableScreen.Split), Found("HomeScreen")),
+    ],
+    []);
+
+public static IReadOnlyList<JourneyDefinition> All => [Login, Home, HomeFromOuter];
+```
+
+Before each journey, the runner takes the app off the split screen if it is there, then folds or
+opens the phone if that doesn't match the journey's starting screen, and only then launches the app,
+since an app may lay itself out for the screen it starts on. A journey that starts on the split
+screen is split once the app is up.
+
+Each journey runs only on its kind of phone: one from `FoldableDefinition` only on the device
+configs that set `IsFoldable`, and one from `Definition` only on the others. The screenshot viewer
+likewise shows each device config only its own journeys. On a phone that doesn't fold, a
+`SwitchScreen` step is skipped, its expectations included: it has no number and no screenshot, and
+the steps after it are numbered on from the step before it.
+
+A branch with switch steps can therefore be shared between a foldable journey and an ordinary one.
+Journey names must be unique, so one `Branch` can't end two journeys; build the branch in a method
+that takes its name, and call it once for each definition:
+
+```csharp
+private static Branch Settings(string name) => Branch(
+    name,
+    Step(Tap("SettingsItem"), Found("SettingsPage")),
+    Step(SwitchScreen(FoldableScreen.Outer), Found("SettingsPage")));
+
+private static readonly JourneyDefinition Account = Definition(
+    new MyAppEnvironment { LoggedIn = true },
+    [Found("HomeScreen")],
+    [],
+    [Settings("AccountSettings")]);
+
+private static readonly FoldableJourneyDefinition FoldedAccount = FoldableDefinition(
+    FoldableScreen.Inner,
+    new MyAppEnvironment { LoggedIn = true },
+    [Found("HomeScreen")],
+    [],
+    [Settings("FoldedAccountSettings")]);
+```
+
+A suite whose device configs include one that folds but whose journeys include none from
+`FoldableDefinition`, or the other way round, stops before any device starts, because that device
+config or those journeys would run nothing.
+
+On the split screen, an Android phone such as the Pixel Fold shows the app on the left half beside
+Settings, and screenshots and element positions come from the app's half alone. The iPhone Duo can't
+do that yet: nothing found so far enters Split View without a person at the simulator, so a switch
+to the split screen only opens the phone and leaves the app filling the inner screen, and the Duo's
+split-screen baselines show the whole inner screen. Once Split View can be entered, only that switch
+changes, and those baselines are recorded again.
+
+Apple provides no command to fold a simulator, so when a run selects an iOS device config that
+folds, the runner first builds a small fold helper, adapted from
+[devicehubctl](https://github.com/ChrisThoma/devicehubctl) under its MIT licence (see
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)). It is built for Apple silicon Macs with the iOS
+simulator SDK of the Xcode that runs the simulators, and kept in `MobileJourneys/tools/` under the
+system's temporary directory. It is rebuilt when the framework's copy of its source or entitlements
+changes or the binary is missing, but not when Xcode changes; delete it from that folder to force a
+rebuild, such as after changing Xcode. If it can't be built, the run stops before any device starts
+and says why.
 
 ## Custom actions and expectations
 

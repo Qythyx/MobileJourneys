@@ -9,6 +9,9 @@ public sealed class FrameworkConfigTests
 	private static JourneyDefinition Definition(string name, params JourneyStep[] steps) =>
 		new(new TestJourneyEnvironment(), [new TestExpectation()], steps, [], [], name);
 
+	private static FoldableJourneyDefinition FoldableDefinition(string name) =>
+		new(FoldableScreen.Inner, new TestJourneyEnvironment(), [new TestExpectation()], [], [], [], name);
+
 	[Test]
 	public void FrameworkConfigPreservesAllConstructorArguments()
 	{
@@ -73,5 +76,43 @@ public sealed class FrameworkConfigTests
 		);
 
 		_ = config.Journeys.Select(journey => journey.Name).Should().Equal("long", "mid", "alsoMid", "short");
+	}
+
+	[Test]
+	public void AFoldableDeviceConfigWithoutAFoldableJourneyIsRejected()
+	{
+		var foldable = TestDeviceConfigs.Ios with { IsFoldable = true };
+
+		var ctor = () => _ = new FrameworkConfig("D", [foldable], [Definition("J")], 1);
+
+		_ = ctor.Should()
+			.Throw<ArgumentException>()
+			.WithMessage($"*{foldable.Name}*describes a phone that folds*FoldableJourneyDefinition*");
+	}
+
+	[Test]
+	public void AFoldableJourneyWithoutAFoldableDeviceConfigIsRejected()
+	{
+		var ctor = () => _ = new FrameworkConfig("D", [TestDeviceConfigs.Ios], [FoldableDefinition("F")], 1);
+
+		_ = ctor.Should().Throw<ArgumentException>().WithMessage("*'F'*FoldableJourneyDefinition*IsFoldable*");
+	}
+
+	[Test]
+	public void FoldableDeviceConfigsAndJourneysTogetherAreAccepted()
+	{
+		var foldable = TestDeviceConfigs.Ios with { IsFoldable = true };
+
+		var config = new FrameworkConfig("D", [foldable], [FoldableDefinition("F"), Definition("J")], 1);
+
+		_ = config.Journeys.Should().HaveCount(2);
+	}
+
+	[Test]
+	public void ASuiteWithNeitherIsAccepted()
+	{
+		var config = new FrameworkConfig("D", [TestDeviceConfigs.Ios], [Definition("J")], 1);
+
+		_ = config.Journeys.Should().ContainSingle();
 	}
 }

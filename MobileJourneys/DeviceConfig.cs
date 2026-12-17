@@ -176,6 +176,9 @@ public abstract record DeviceConfig(
 
 	internal abstract long QueryAppState(AppiumDriver driver);
 
+	/// <summary>What <see cref="QueryAppState"/> returns while the app runs in the foreground.</summary>
+	internal const long ForegroundAppState = 4;
+
 	#endregion App lifecycle
 
 	#region Driver capabilities / Appium scripting
@@ -336,15 +339,6 @@ public abstract record DeviceConfig(
 	internal abstract By GetAlertButtonLocator(string buttonLabel);
 
 	/// <summary>
-	/// Answers the system permission prompt the app raises on its first launch after an install, if
-	/// one is showing. Must leave an alert the app itself raised alone: the first journey on a
-	/// device may start on one. Does nothing where the session grants permissions at install.
-	/// </summary>
-	/// <param name="driver">The session to look for the prompt in.</param>
-	/// <returns>Whether a prompt was answered.</returns>
-	internal virtual bool AnswerFirstLaunchPrompt(AppiumDriver driver) => false;
-
-	/// <summary>
 	/// Clears the system's "the app is not responding" dialog, if one is showing. The dialog is the
 	/// system's verdict on a frozen app rather than a screen the app drew, and it answers to the
 	/// alert endpoint like any other, so a journey that meets one reports the state of the device it
@@ -427,6 +421,28 @@ public abstract record DeviceConfig(
 	/// <param name="from">The screen the app is on.</param>
 	/// <param name="to">The screen to move the app to.</param>
 	internal abstract void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to);
+
+	/// <summary>Polls until a condition on one of this device config's devices holds, within the wait budget.</summary>
+	/// <param name="condition">What has to become true.</param>
+	/// <param name="whatNeverHappened">The failure's wording, which the budget is appended to.</param>
+	/// <exception cref="TimeoutException">
+	/// Thrown when the condition still does not hold when the budget runs out.
+	/// </exception>
+	private protected void WaitUntil(Func<bool> condition, string whatNeverHappened)
+	{
+		var deadline = DateTime.UtcNow + WaitBudget;
+		while (!condition())
+		{
+			if (DateTime.UtcNow >= deadline)
+			{
+				throw new TimeoutException($"{whatNeverHappened} within {WaitBudget.TotalSeconds}s.");
+			}
+
+			Thread.Sleep(DevicePollInterval);
+		}
+	}
+
+	private static readonly TimeSpan DevicePollInterval = TimeSpan.FromMilliseconds(100);
 
 	internal virtual void OnBeforeTests(TestDriver driver, string deviceId) { }
 

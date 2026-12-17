@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Interactions;
@@ -85,20 +86,25 @@ public sealed class TestDriver(
 	/// </summary>
 	internal Action<string>? WriteToLog { get; init; }
 
-	private Rectangle[] SystemMasks =>
-		field ??= [
-			.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(static rect =>
-				rect.Width > 0 && rect.Height > 0
-			),
-		];
+	[AllowNull]
+	private Rectangle[] SystemMasks
+	{
+		get =>
+			field ??= [
+				.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(static rect =>
+					rect.Width > 0 && rect.Height > 0
+				),
+			];
+		set;
+	}
 
 	/// <summary>
-	/// Screenshot pixels per viewport unit, measured once per session. Positions taken off a
+	/// Screenshot pixels per viewport unit, measured once per screen the app is on. Positions taken off a
 	/// screenshot and positions handed to a tap are in different spaces on a device that renders
 	/// above 1x, so one has to be converted into the other. Measured rather than assumed per
 	/// platform, since the two spaces coincide on some devices and not on others.
 	/// <para/>
-	/// Any comparison the session has already made fills this in; measuring it here instead costs a
+	/// Any comparison already made on the screen fills this in; measuring it here instead costs a
 	/// capture, which a caller racing a banner that dismisses itself cannot spare.
 	/// </summary>
 	private double _screenScale;
@@ -118,7 +124,8 @@ public sealed class TestDriver(
 
 	/// <summary>
 	/// The screen the app is on: read from the device when first needed on a phone that folds, and kept up to
-	/// date by <see cref="SwitchScreen"/>; <see cref="FoldableScreen.Inner"/> on a phone that doesn't fold.
+	/// date by <see cref="SwitchScreen"/> and <see cref="RelaunchAppOnScreen"/>; <see cref="FoldableScreen.Inner"/>
+	/// on a phone that doesn't fold.
 	/// </summary>
 	private FoldableScreen Screen =>
 		Config.IsFoldable ? _screen ??= Config.ReadScreen(App, GetDeviceId()) : FoldableScreen.Inner;
@@ -132,7 +139,39 @@ public sealed class TestDriver(
 	/// </summary>
 	/// <param name="screen">The screen to move the app to.</param>
 	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
-	public void SwitchScreen(FoldableScreen screen) => throw new NotImplementedException();
+	public void SwitchScreen(FoldableScreen screen)
+	{
+		ThrowUnlessFoldable();
+		if (screen == Screen)
+		{
+			WaitUntilAppIsSettled();
+		}
+		else
+		{
+			Config.SwitchScreen(App, GetDeviceId(), Screen, screen);
+			_screen = screen;
+			WaitUntilAppIsSettled();
+			RemeasureScreen();
+		}
+	}
+
+	private void ThrowUnlessFoldable()
+	{
+		if (!Config.IsFoldable)
+		{
+			throw new InvalidOperationException($"{Config.Name} doesn't fold, so it has no screen to switch to.");
+		}
+	}
+
+	private void RemeasureScreen()
+	{
+		SystemMasks = null;
+		_screenScale = 0;
+		if (_emptyBannerRegion is not null)
+		{
+			CaptureEmptyBannerRegion();
+		}
+	}
 
 	/// <summary>Returns the device UDID/transport-ID this driver is connected to.</summary>
 	public string GetDeviceId()
@@ -152,37 +191,68 @@ public sealed class TestDriver(
 	/// <remarks>On a phone that folds, the app comes back on the screen it was on.</remarks>
 	public void RelaunchApp(IJourneyEnvironment environment)
 	{
-		Config.TerminateApp(App);
+		if (Config.IsFoldable)
+		{
+			RelaunchAppOnScreen(environment, Screen);
+		}
+		else
+		{
+			Config.TerminateApp(App);
+			LaunchApp(environment);
+		}
+	}
+
+	private void LaunchApp(IJourneyEnvironment environment)
+	{
 		AdoptEnvironment(environment);
 		Config.LaunchApp(App, environment, backendUrlVariable);
 		WaitUntilAppIsSettled();
-
-		// A permission prompt the app raises on first launch covers the screen, so the first journey on
-		// a freshly installed app fails on every step behind it. Answered once per driver, because
-		// the answer sticks for the install and this wait costs its full timeout when nothing appears.
-		// Whatever the app had queued behind the prompt comes up as it goes, so the settling is redone.
-		if (!_firstLaunchPromptAnswered)
-		{
-			_firstLaunchPromptAnswered = true;
-			if (Config.AnswerFirstLaunchPrompt(App))
-			{
-				WaitUntilAppIsSettled();
-			}
-		}
 	}
 
 	/// <summary>
 	/// Terminates the app and launches it on a screen of a phone that folds, as <see cref="RelaunchApp"/> does:
-	/// folds or unfolds the phone before the launch, so the app starts on that screen, and once the app is up
-	/// puts it on the split screen when that is the one asked for.
+	/// takes the app off the split screen before terminating it, folds or unfolds the phone before the launch, so
+	/// the app starts on that screen, and once the app is up puts it on the split screen when that is the one
+	/// asked for.
 	/// </summary>
 	/// <param name="environment">The environment to launch the app with.</param>
 	/// <param name="screen">The screen to launch the app on.</param>
 	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
-	internal void RelaunchAppOnScreen(IJourneyEnvironment environment, FoldableScreen screen) =>
-		throw new NotImplementedException();
+	internal void RelaunchAppOnScreen(IJourneyEnvironment environment, FoldableScreen screen)
+	{
+		ThrowUnlessFoldable();
+		var measuredScreen = _screen;
+		var deviceId = GetDeviceId();
+		var deviceScreen = Config.ReadScreen(App, deviceId);
+		// Split View on iOS outlasts the app, and only a running app shows it, so the split is left before the
+		// app is stopped.
+		if (deviceScreen is FoldableScreen.Split)
+		{
+			Config.SwitchScreen(App, deviceId, FoldableScreen.Split, FoldableScreen.Inner);
+			deviceScreen = FoldableScreen.Inner;
+		}
 
-	private bool _firstLaunchPromptAnswered;
+		Config.TerminateApp(App);
+		// An app may lay itself out for the screen it starts on, so the phone is folded or opened before the launch.
+		var launchScreen = screen is FoldableScreen.Outer ? FoldableScreen.Outer : FoldableScreen.Inner;
+		if (deviceScreen != launchScreen)
+		{
+			Config.SwitchScreen(App, deviceId, deviceScreen, launchScreen);
+		}
+
+		LaunchApp(environment);
+		if (screen is FoldableScreen.Split)
+		{
+			Config.SwitchScreen(App, deviceId, launchScreen, screen);
+			WaitUntilAppIsSettled();
+		}
+
+		_screen = screen;
+		if (measuredScreen != screen)
+		{
+			RemeasureScreen();
+		}
+	}
 
 	/// <summary>
 	/// Records <paramref name="environment"/> as the state the app is now in, without relaunching it:
@@ -224,7 +294,6 @@ public sealed class TestDriver(
 	private void WaitUntilAppIsSettled()
 	{
 		const int PollIntervalMs = 250;
-		const long ForegroundState = 4;
 
 		var stopwatch = Stopwatch.StartNew();
 		string? previousTree = null;
@@ -232,7 +301,7 @@ public sealed class TestDriver(
 		{
 			try
 			{
-				if (Config.QueryAppState(App) == ForegroundState)
+				if (Config.QueryAppState(App) == DeviceConfig.ForegroundAppState)
 				{
 					// Two identical reads mean the UI has stopped rebuilding (splash → content).
 					var tree = App.PageSource;

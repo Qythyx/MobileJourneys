@@ -16,6 +16,9 @@ internal static class TempFolders
 	/// <summary>The folder emulators write their output to, which outlives the run that started them.</summary>
 	public static string Emulators { get; } = Path.Combine(Root, "emulators");
 
+	/// <summary>The folder that keeps the tools a run builds on this machine, so that later runs reuse them.</summary>
+	public static string Tools { get; } = Path.Combine(Root, "tools");
+
 	/// <summary>Stamps a name with a moment, so that names sort in the order they were made.</summary>
 	/// <param name="moment">The local time to stamp.</param>
 	/// <returns>The stamp, e.g. <c>20261022-143012</c>.</returns>

@@ -227,25 +227,32 @@ public sealed class AndroidDeviceConfigTests
 			.WithMessage("*not a 2x1 screen*");
 
 	[Test]
-	public void AppBoundsAreTheFirstChildOfTheHierarchy() =>
+	public void AppBoundsAreThoseOfTheAppsFirstWindow() =>
 		_ = AndroidDeviceConfig
 			.AppBounds(
 				"""
 				<hierarchy rotation="0">
-				  <android.widget.FrameLayout bounds="[0,0][1026,2152]">
-				    <android.widget.LinearLayout bounds="[0,0][1026,2000]" />
+				  <android.widget.FrameLayout package="com.android.systemui" bounds="[0,0][2076,136]" />
+				  <android.widget.FrameLayout package="beer.beerbox" bounds="[0,0][1026,2152]">
+				    <android.widget.LinearLayout package="beer.beerbox" bounds="[0,0][1026,2000]" />
 				  </android.widget.FrameLayout>
-				  <android.widget.FrameLayout bounds="[1050,0][2076,2152]" />
+				  <android.widget.FrameLayout package="com.android.settings" bounds="[1050,0][2076,2152]" />
 				</hierarchy>
-				"""
+				""",
+				"beer.beerbox"
 			)
 			.Should()
 			.Be(new Rectangle(0, 0, 1026, 2152));
 
 	[Test]
-	public void AppBoundsOfAPageSourceWithoutChildrenThrow() =>
+	public void AppBoundsOfAPageSourceWithoutTheAppsWindowThrow() =>
 		_ = FluentActions
-			.Invoking(() => AndroidDeviceConfig.AppBounds("<hierarchy rotation=\"0\" />"))
+			.Invoking(() =>
+				AndroidDeviceConfig.AppBounds(
+					"""<hierarchy rotation="0"><android.widget.FrameLayout package="com.android.systemui" bounds="[0,0][2076,136]" /></hierarchy>""",
+					"beer.beerbox"
+				)
+			)
 			.Should()
 			.Throw<InvalidOperationException>();
 
@@ -263,6 +270,103 @@ public sealed class AndroidDeviceConfigTests
 			.Should()
 			.Throw<InvalidOperationException>()
 			.WithMessage("*display count of 1*");
+
+	/// <summary>
+	/// The two displays of a phone that folds as <c>dumpsys display</c> describes them, each with its cutout, the
+	/// inner display first.
+	/// </summary>
+	private const string FoldDisplaysWithCutouts = """
+		  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:4619827259835644672", 2076 x 2152, modeId 1, renderFrameRate 60.000004, density 390, cutout DisplayCutout{insets=Rect(0, 132 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0}}, touch INTERNAL, rotation 0
+		  DisplayDeviceInfo{"Built-in Screen": uniqueId="local:4619827551948147201", 1080 x 2424, modeId 2, renderFrameRate 53.333332, density 390, cutout DisplayCutout{insets=Rect(0, 118 - 0, 0) waterfall=Insets{left=0, top=0, right=0, bottom=0}}, touch INTERNAL, rotation 0
+		""";
+
+	[Test]
+	public void ParseCutoutOfDisplayInUseReadsTheOuterDisplaysWhenFolded() =>
+		_ = AndroidDeviceConfig
+			.ParseCutoutOfDisplayInUse(FoldDisplaysWithCutouts, true)
+			.Should()
+			.Be("DisplayCutout{insets=Rect(0, 118 - ");
+
+	[Test]
+	public void ParseCutoutOfDisplayInUseReadsTheInnerDisplaysWhenOpen() =>
+		_ = AndroidDeviceConfig
+			.ParseCutoutOfDisplayInUse(FoldDisplaysWithCutouts, false)
+			.Should()
+			.Be("DisplayCutout{insets=Rect(0, 132 - ");
+
+	[Test]
+	public void ParseCutoutOfDisplayInUseIsEmptyForADisplayWithoutACutout() =>
+		_ = AndroidDeviceConfig.ParseCutoutOfDisplayInUse(FoldDisplays, false).Should().BeEmpty();
+
+	[TestCase("CLOSED", true)]
+	[TestCase("OPENED", false)]
+	[TestCase("HALF_OPENED", false)]
+	public void ParseIsFoldedReadsTheCommittedState(string state, bool isFolded) =>
+		_ = AndroidDeviceConfig
+			.ParseIsFolded(
+				$"Committed state: DeviceState{{identifier=0, name='{state}', app_accessible=true, cancel_when_requester_not_on_top=false}}\n"
+			)
+			.Should()
+			.Be(isFolded);
+
+	[Test]
+	public void ParseIsFoldedRefusesOutputWithoutACommittedState() =>
+		_ = FluentActions
+			.Invoking(() => AndroidDeviceConfig.ParseIsFolded("cmd: Can't find service: device_state\n"))
+			.Should()
+			.Throw<InvalidOperationException>()
+			.WithMessage("*Can't find service: device_state*");
+
+	/// <summary>
+	/// <c>am stack list</c> on a phone with the app beside Settings on the split screen, and a decoy package whose
+	/// name starts with the app's.
+	/// </summary>
+	private const string SplitStackList = """
+		RootTask id=1 bounds=[0,0][2076,2152] displayId=0 userId=0
+		 configuration={1.0 ?mcc?mnc [en_US] ldltr sw852dp w852dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 2076, 2152) mWindowingMode=fullscreen mActivityType=home} s.12 fontWeightAdjustment=0}
+		  taskId=1: com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity bounds=[0,0][2076,2152] userId=0 visible=false topActivity=ComponentInfo{com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}
+		RootTask id=21 bounds=[0,0][2076,2152] displayId=0 userId=0
+		 configuration={1.0 ?mcc?mnc [en_US] ldltr sw852dp w852dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 2076, 2152) mWindowingMode=fullscreen mActivityType=standard} s.12 fontWeightAdjustment=0}
+		  taskId=30: beer.beerbox.extra/beer.beerbox.extra.MainActivity bounds=[0,0][2076,2152] userId=0 visible=false
+		  taskId=31: com.android.settings/com.android.settings.Settings bounds=[1050,0][2076,2152] userId=0 visible=true topActivity=ComponentInfo{com.android.settings/com.android.settings.Settings}
+		  taskId=32: beer.beerbox/crc64e1fb321c08285b90.MainActivity bounds=[0,0][1026,2152] userId=0 visible=true topActivity=ComponentInfo{beer.beerbox/crc64e1fb321c08285b90.MainActivity}
+		""";
+
+	[Test]
+	public void ParseTaskIdFindsTheAppsTask() =>
+		_ = AndroidDeviceConfig.ParseTaskId(SplitStackList, "beer.beerbox").Should().Be(32);
+
+	[Test]
+	public void ParseTaskIdIsNullWhenTheAppHasNoTask() =>
+		_ = AndroidDeviceConfig.ParseTaskId(SplitStackList, "com.example.other").Should().BeNull();
+
+	/// <summary>
+	/// <c>dumpsys window windows</c> with the app beside Settings on the split screen, over the home screen and
+	/// after the status bar's window, which belongs to no activity.
+	/// </summary>
+	private const string SplitWindows = """
+		WINDOW MANAGER WINDOWS (dumpsys window windows)
+		  Window #0 Window{1a2b3c u0 StatusBar}:
+		    mDisplayId=0 rootTaskId=1 mSession=Session{4d5e6f 1234:u0a10123} mClient=android.os.BinderProxy@7a8b9c
+		    mFullConfiguration={1.0 ?mcc?mnc [en_US] ldltr sw852dp w852dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 2076, 2152) mAppBounds=Rect(0, 0 - 2076, 2152) mWindowingMode=multi-window mActivityType=undefined} s.12 fontWeightAdjustment=0}
+		  Window #1 Window{2b3c4d u0 com.android.settings/com.android.settings.Settings}:
+		    mDisplayId=0 rootTaskId=21 mSession=Session{5e6f7a 2345:u0a10045} mClient=android.os.BinderProxy@8b9c0d
+		    mFullConfiguration={1.0 ?mcc?mnc [en_US] ldltr sw420dp w420dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(1050, 0 - 2076, 2152) mAppBounds=Rect(1050, 0 - 2076, 2152) mWindowingMode=multi-window mActivityType=standard} s.12 fontWeightAdjustment=0}
+		    mLastReportedConfiguration={1.0 ?mcc?mnc [en_US] ldltr sw420dp w420dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(1050, 0 - 2076, 2152) mWindowingMode=multi-window mActivityType=standard} s.12 fontWeightAdjustment=0}
+		  Window #2 Window{3c4d5e u0 beer.beerbox/crc64e1fb321c08285b90.MainActivity}:
+		    mDisplayId=0 rootTaskId=21 mSession=Session{6f7a8b 3456:u0a10200} mClient=android.os.BinderProxy@9c0d1e
+		    mFullConfiguration={1.0 ?mcc?mnc [en_US] ldltr sw420dp w420dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 1026, 2152) mAppBounds=Rect(0, 0 - 1026, 2152) mWindowingMode=multi-window mActivityType=standard} s.12 fontWeightAdjustment=0}
+		  Window #3 Window{4d5e6f u0 com.google.android.apps.nexuslauncher/com.google.android.apps.nexuslauncher.NexusLauncherActivity}:
+		    mDisplayId=0 rootTaskId=1 mSession=Session{7a8b9c 4567:u0a10150} mClient=android.os.BinderProxy@0d1e2f
+		    mFullConfiguration={1.0 ?mcc?mnc [en_US] ldltr sw852dp w852dp h883dp 390dpi lrg port finger -keyb/v/h -nav/h winConfig={ mBounds=Rect(0, 0 - 2076, 2152) mAppBounds=Rect(0, 0 - 2076, 2152) mWindowingMode=fullscreen mActivityType=home} s.12 fontWeightAdjustment=0}
+		""";
+
+	[Test]
+	public void ParseMultiWindowPackagesListsTheActivityWindowsOnTheSplitScreen() =>
+		_ = AndroidDeviceConfig
+			.ParseMultiWindowPackages(SplitWindows)
+			.Should()
+			.BeEquivalentTo("com.android.settings", "beer.beerbox");
 
 	[Test]
 	public void KillEndsAProcess()

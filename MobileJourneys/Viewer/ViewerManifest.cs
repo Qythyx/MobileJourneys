@@ -71,12 +71,19 @@ internal static class ViewerManifest
 			})
 			.ToList();
 
-		var journeys = config.Journeys.ToDictionary(j => j.Name, j => j.Containers.ToList());
+		var journeys = config.Journeys.ToDictionary(
+			j => j.Name,
+			j => new
+			{
+				containers = j.Containers.ToList(),
+				configs = config.DeviceConfigs.Where(c => j.RunsOn(c.IsFoldable)).Select(c => c.Name).ToList(),
+			}
+		);
 
 		var files = new Dictionary<string, object>();
 		// Pixel dimensions of a representative baseline per device config, so the page can size every
 		// screenshot thumbnail to one uniform box (the tallest device's aspect) — keeping node heights,
-		// and therefore the whole layout, identical across devices.
+		// and therefore the whole layout, identical across devices of one kind.
 		var dims = new Dictionary<string, object>();
 		foreach (var deviceConfig in config.DeviceConfigs)
 		{

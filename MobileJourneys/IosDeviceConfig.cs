@@ -5,7 +5,6 @@ using MobileJourneys.Framework;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Appium;
 using OpenQA.Selenium.Appium.iOS;
-using OpenQA.Selenium.Support.UI;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -88,6 +87,19 @@ public sealed record IosDeviceConfig(
 		// register each tap. (Appium's docs say "per minute" but the underlying WDA API
 		// fb_typeText:frequency: is per second.)
 		options.AddAdditionalAppiumOption("appium:maxTypingFrequency", 10);
+		// Grants notifications before the app first launches. Otherwise iOS shows its permission prompt on
+		// whichever launch follows the simulator's notification service starting, which on iOS 27 can be
+		// minutes after boot, in the middle of a journey. Appium writes the grant with applesimutils and
+		// restarts SpringBoard before it starts its agent on the simulator.
+		options.AddAdditionalAppiumOption(
+			"permissions",
+			JsonSerializer.Serialize(
+				new Dictionary<string, Dictionary<string, string>>
+				{
+					[AppIdentifier] = new() { ["notifications"] = "YES" },
+				}
+			)
+		);
 	}
 
 	/// <summary>The launch arguments that start the app in <see cref="DeviceConfig.AppLocale"/>; they last for one process.</summary>
@@ -175,46 +187,6 @@ public sealed record IosDeviceConfig(
 		alert.Accept();
 
 	internal override By GetAlertButtonLocator(string buttonLabel) => By.Name(buttonLabel);
-
-	internal override bool AnswerFirstLaunchPrompt(AppiumDriver driver)
-	{
-		// A system prompt belongs to SpringBoard, outside the app's element tree, so only the alert
-		// endpoint sees it. The app's own alerts answer there too; the button tells them apart.
-		IEnumerable<object> buttons;
-		try
-		{
-			buttons = new WebDriverWait(driver, TimeSpan.FromSeconds(3)).Until(_ =>
-			{
-				try
-				{
-					return (IEnumerable<object>?)
-						driver.ExecuteScript(
-							"mobile: alert",
-							new Dictionary<string, object> { ["action"] = "getButtons" }
-						);
-				}
-				catch (WebDriverException)
-				{
-					return null;
-				}
-			});
-		}
-		catch (WebDriverTimeoutException)
-		{
-			return false;
-		}
-
-		if (!buttons.Any(button => button.ToString() == "Allow"))
-		{
-			return false;
-		}
-
-		_ = driver.ExecuteScript(
-			"mobile: alert",
-			new Dictionary<string, object> { ["action"] = "accept", ["buttonLabel"] = "Allow" }
-		);
-		return true;
-	}
 
 	internal override string? ReadCrashLog(string deviceId)
 	{
@@ -321,19 +293,190 @@ public sealed record IosDeviceConfig(
 
 	/// <inheritdoc/>
 	internal override FoldableScreen ReadScreen(AppiumDriver driver, string deviceId) =>
-		throw new NotImplementedException();
+		IsFolded(deviceId) ? FoldableScreen.Outer
+		: QueryAppState(driver) == ForegroundAppState && driver.Manage().Window.Size.Width < InnerScreenWidth
+			? FoldableScreen.Split
+		: FoldableScreen.Inner;
+
+	/// <summary>
+	/// The width of the iPhone Duo's inner screen, in points, which the app's window is compared with to tell the app
+	/// on half the inner screen from the app on all of it.
+	/// </summary>
+	private const int InnerScreenWidth = 951;
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// Enters Split View through the home screen, and leaves it by folding the phone, since Split View offers
-	/// no other way out.
+	/// Leaves the app on the whole inner screen when asked for the split screen, because nothing yet found
+	/// enters Split View without a person at the simulator. Leaves Split View, when the app is in it, by
+	/// folding and unfolding the phone, since Split View offers no other way out.
 	/// </remarks>
-	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to) =>
-		throw new NotImplementedException();
+	internal override void SwitchScreen(AppiumDriver driver, string deviceId, FoldableScreen from, FoldableScreen to)
+	{
+		if (from is FoldableScreen.Split && to is FoldableScreen.Inner)
+		{
+			if (ReadScreen(driver, deviceId) is FoldableScreen.Split)
+			{
+				MoveHinge(true);
+				MoveHinge(false);
+			}
+		}
+		else if ((from is FoldableScreen.Outer) != (to is FoldableScreen.Outer))
+		{
+			MoveHinge(to is FoldableScreen.Outer);
+		}
+
+		void MoveHinge(bool fold)
+		{
+			var verb = fold ? "fold" : "unfold";
+			var sweep = ProcessRunner.RunWithResult(
+				"xcrun",
+				[
+					"simctl",
+					"spawn",
+					deviceId,
+					HingeHelperPath,
+					"sweep",
+					$"{(fold ? ClosedHingeDegrees : OpenHingeDegrees)}:{HingeSweepSeconds}:0:",
+				],
+				(int)Math.Ceiling(WaitBudget.TotalSeconds)
+			);
+			if (sweep is not { ExitCode: 0 })
+			{
+				throw new InvalidOperationException(
+					$"The fold helper could not {verb} {deviceId}: {sweep?.Error.Trim()}"
+				);
+			}
+
+			WaitUntil(() => IsFolded(deviceId) == fold, $"{deviceId} did not {verb}");
+		}
+	}
+
+	private const int ClosedHingeDegrees = 0;
+
+	private const int OpenHingeDegrees = 180;
+
+	/// <summary>How long the fold helper takes to move the hinge from one end to the other.</summary>
+	private const int HingeSweepSeconds = 2;
+
+	/// <summary>Reads whether a simulator that folds is closed, from whether its outer display shows anything.</summary>
+	/// <param name="deviceId">The simulator.</param>
+	/// <returns>Whether the simulator is closed.</returns>
+	/// <exception cref="InvalidOperationException">
+	/// Thrown when <c>simctl</c> fails to capture the outer display.
+	/// </exception>
+	private bool IsFolded(string deviceId)
+	{
+		using var outerDisplay = CaptureThroughSimctl(deviceId, FoldableScreen.Outer);
+		var isBlack = true;
+		outerDisplay.ProcessPixelRows(accessor =>
+		{
+			for (var y = 0; isBlack && y < accessor.Height; y++)
+			{
+				isBlack = !accessor.GetRowSpan(y).ContainsAnyExcept(default(Rgb24));
+			}
+		});
+		return !isBlack;
+	}
 
 	/// <inheritdoc/>
 	/// <remarks>Builds the fold helper when the device config's simulator folds.</remarks>
-	internal override void BuildHostTools(RunLog log) => throw new NotImplementedException();
+	internal override void BuildHostTools(RunLog log)
+	{
+		if (IsFoldable)
+		{
+			_ = Directory.CreateDirectory(TempFolders.Tools);
+			var sourcePath = WriteSimulatorTool("HingeHelper.m");
+			var entitlementsPath = WriteSimulatorTool("HingeHelper.entitlements");
+			// The time of a file that doesn't exist is in 1601, so a missing helper is older than its source.
+			var builtAt = File.GetLastWriteTimeUtc(HingeHelperPath);
+			if (builtAt > File.GetLastWriteTimeUtc(sourcePath) && builtAt > File.GetLastWriteTimeUtc(entitlementsPath))
+			{
+				log.Write(this, $"the fold helper is up to date: {HingeHelperPath}");
+			}
+			else
+			{
+				// Built under a name of its own and moved into place, so a run starting meanwhile never finds half a binary.
+				var building = $"{HingeHelperPath}.{Environment.ProcessId}";
+				try
+				{
+					var compiled = ProcessRunner.RunWithResult(
+						"xcrun",
+						[
+							"--sdk",
+							"iphonesimulator",
+							"clang",
+							"-fobjc-arc",
+							"-arch",
+							"arm64",
+							$"-mios-simulator-version-min={PlatformVersion}",
+							"-framework",
+							"Foundation",
+							$"-Wl,-sectcreate,__TEXT,__entitlements,{entitlementsPath}",
+							"-o",
+							building,
+							sourcePath,
+						],
+						HostToolBuildTimeoutSeconds
+					);
+					if (compiled is not { ExitCode: 0 })
+					{
+						throw new InvalidOperationException(
+							$"The fold helper could not be compiled: {compiled?.Error.Trim()}"
+						);
+					}
+
+					var signed = ProcessRunner.RunWithResult(
+						"codesign",
+						["-s", "-", "-f", building],
+						HostToolBuildTimeoutSeconds
+					);
+					if (signed is not { ExitCode: 0 })
+					{
+						throw new InvalidOperationException(
+							$"The fold helper could not be signed: {signed?.Error.Trim()}"
+						);
+					}
+
+					File.Move(building, HingeHelperPath, true);
+				}
+				finally
+				{
+					File.Delete(building);
+				}
+
+				log.Write(this, $"built the fold helper: {HingeHelperPath}");
+			}
+		}
+
+		// Written only when changed, so the file's time says when its contents last changed.
+		static string WriteSimulatorTool(string fileName)
+		{
+			var resource = $"MobileJourneys.SimulatorTools.{fileName}";
+			string contents;
+			using (
+				var stream =
+					typeof(IosDeviceConfig).Assembly.GetManifestResourceStream(resource)
+					?? throw new UnreachableException(resource)
+			)
+			using (var reader = new StreamReader(stream))
+			{
+				contents = reader.ReadToEnd();
+			}
+
+			var path = Path.Combine(TempFolders.Tools, fileName);
+			if (!File.Exists(path) || File.ReadAllText(path) != contents)
+			{
+				File.WriteAllText(path, contents);
+			}
+
+			return path;
+		}
+	}
+
+	/// <summary>The fold helper, which moves the hinge of a simulator that folds from inside the simulator.</summary>
+	private static string HingeHelperPath { get; } = Path.Combine(TempFolders.Tools, "hinge-helper");
+
+	private const int HostToolBuildTimeoutSeconds = 60;
 
 	internal override int GetStatusBarHeight(AppiumDriver driver) =>
 		driver.GetDict("mobile: deviceScreenInfo").GetDict("statusBarSize").GetInt("height");
@@ -347,12 +490,19 @@ public sealed record IosDeviceConfig(
 	internal override void SetSystemFontSize(string deviceId, SystemFontSize size) =>
 		ProcessRunner.Run("xcrun", ["simctl", "ui", deviceId, "content_size", ToIosContentSize(size)]);
 
-	internal override void VerifyDependencies() =>
+	internal override void VerifyDependencies()
+	{
 		DependencyChecker.RequireBinary(
 			"xcrun",
 			"--version",
 			"Install Xcode from the App Store, with the iOS simulator runtime your device configs use (Xcode → Settings → Components)."
 		);
+		DependencyChecker.RequireBinary(
+			"applesimutils",
+			"--version",
+			"Install applesimutils: `brew tap wix/brew && brew trust --formula wix/brew/applesimutils && brew install applesimutils`."
+		);
+	}
 
 	/// <summary>One runtime's simulators as <c>simctl list devices -j</c> reports them.</summary>
 	/// <param name="Id">The runtime identifier, e.g. <c>com.apple.CoreSimulator.SimRuntime.iOS-26-2</c>.</param>
@@ -400,27 +550,28 @@ public sealed record IosDeviceConfig(
 	{
 		using var document = JsonDocument.Parse(simctlJson);
 		var suffix = $".iOS-{platformVersion.Replace('.', '-')}";
-		foreach (var runtime in document.RootElement.GetProperty("devices").EnumerateObject())
-		{
-			if (!runtime.Name.EndsWith(suffix, StringComparison.Ordinal))
-			{
-				continue;
-			}
-
-			var byName = runtime
-				.Value.EnumerateArray()
-				.Where(static device => device.GetProperty("isAvailable").GetBoolean())
-				.ToDictionary(
-					static device => ReadSimulatorProperty(device, "name"),
-					static device => new Simulator(
-						ReadSimulatorProperty(device, "udid"),
-						ReadSimulatorProperty(device, "deviceTypeIdentifier")
-					)
-				);
-			return new SimulatorRuntime(runtime.Name, byName);
-		}
-
-		return null;
+		SimulatorRuntime[] runtimes =
+		[
+			.. document
+				.RootElement.GetProperty("devices")
+				.EnumerateObject()
+				.Where(runtime => runtime.Name.EndsWith(suffix, StringComparison.Ordinal))
+				.Select(static runtime => new SimulatorRuntime(
+					runtime.Name,
+					runtime
+						.Value.EnumerateArray()
+						.Where(static device => device.GetProperty("isAvailable").GetBoolean())
+						.ToDictionary(
+							static device => ReadSimulatorProperty(device, "name"),
+							static device => new Simulator(
+								ReadSimulatorProperty(device, "udid"),
+								ReadSimulatorProperty(device, "deviceTypeIdentifier")
+							)
+						)
+				)),
+		];
+		return runtimes.FirstOrDefault(runtime => runtime.ByName.ContainsKey(simulatorName))
+			?? runtimes.FirstOrDefault();
 	}
 
 	/// <inheritdoc/>

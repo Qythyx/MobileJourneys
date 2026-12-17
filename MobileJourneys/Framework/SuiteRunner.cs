@@ -154,7 +154,11 @@ public static class SuiteRunner
 		var manager = new ScreenshotManager(config.Storage);
 		var all =
 			(IReadOnlyList<TestCase>)
-				[.. config.DeviceConfigs.SelectMany(c => config.Journeys.Select(j => new TestCase(c, j)))];
+				[
+					.. config.DeviceConfigs.SelectMany(c =>
+						config.Journeys.Where(j => j.RunsOn(c.IsFoldable)).Select(j => new TestCase(c, j))
+					),
+				];
 		var selected = all.Where(tc =>
 				(
 					options.JourneyNames.Count == 0
@@ -214,9 +218,10 @@ public static class SuiteRunner
 	}
 
 	/// <summary>
-	/// Starts the Appium server, starts devices for every selected device config and runs their journeys, then
-	/// summarises the run and, when the console is interactive and the run was not interrupted, opens
-	/// the failure browser.
+	/// Builds the tools the selected device configs need on this machine, starts the Appium server, starts devices
+	/// for every selected device config and runs their journeys, then summarises the run and, when the console is
+	/// interactive and the run was not interrupted, opens the failure browser. Stops before starting any device when
+	/// a tool can't be built.
 	/// </summary>
 	/// <param name="config">The suite.</param>
 	/// <param name="options">What the command line or menu asked for.</param>
@@ -243,6 +248,21 @@ public static class SuiteRunner
 		foreach (var deviceConfig in config.DeviceConfigs.DistinctBy(p => p.Platform))
 		{
 			deviceConfig.KillStaleHelperProcesses();
+		}
+
+		foreach (var deviceConfig in selected.Select(testCase => testCase.Config).Distinct())
+		{
+			try
+			{
+				deviceConfig.BuildHostTools(log);
+			}
+			catch (InvalidOperationException ex)
+			{
+				var reason = $"The run stops: {deviceConfig.Name} cannot run: {ex.Message}";
+				RunReporter.PrintNote(reason);
+				log.Write(reason);
+				return 1;
+			}
 		}
 
 		using var appiumService = new AppiumServiceBuilder()

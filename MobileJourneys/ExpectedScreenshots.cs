@@ -16,7 +16,7 @@ internal sealed class ExpectedScreenshots
 	/// <param name="deviceFolds">Whether the device folds.</param>
 	internal ExpectedScreenshots(IEnumerable<Journey> journeys, bool deviceFolds)
 	{
-		foreach (var journey in journeys)
+		foreach (var journey in journeys.Where(candidate => candidate.RunsOn(deviceFolds)))
 		{
 			foreach (var (container, stepName) in journey.ExpectedStepLocations(deviceFolds))
 			{

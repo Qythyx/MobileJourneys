@@ -31,5 +31,5 @@ public sealed record JourneyStep(
 	/// <see cref="SwitchScreen"/> on one that doesn't.
 	/// </summary>
 	/// <param name="deviceFolds">Whether the device folds.</param>
-	internal bool RunsOn(bool deviceFolds) => throw new NotImplementedException();
+	internal bool RunsOn(bool deviceFolds) => deviceFolds || Action is not SwitchScreen;
 }

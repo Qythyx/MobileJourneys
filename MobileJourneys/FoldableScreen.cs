@@ -12,6 +12,9 @@ public enum FoldableScreen
 	/// </summary>
 	Inner,
 
-	/// <summary>The left half of the open phone's inner screen, with the Settings app on the right half.</summary>
+	/// <summary>
+	/// The left half of the open phone's inner screen, with the Settings app on the right half. On the iPhone
+	/// Duo, until Split View can be entered without a person at the simulator, the whole inner screen.
+	/// </summary>
 	Split,
 }

@@ -31,4 +31,22 @@ public sealed class JourneyStepTests
 	[Test]
 	public void NameWithNoneActionAndEmptyExpectReturnsActionLabel() =>
 		new JourneyStep(new None(), []).Name.Should().Be("None");
+
+	[Test]
+	public void ASwitchStepRunsOnlyOnPhonesThatFold()
+	{
+		var step = new JourneyStep(new SwitchScreen(FoldableScreen.Outer));
+
+		_ = step.RunsOn(true).Should().BeTrue();
+		_ = step.RunsOn(false).Should().BeFalse();
+	}
+
+	[Test]
+	public void EveryOtherStepRunsOnEveryPhone()
+	{
+		var step = new JourneyStep(new Tap("HamburgerMenu"));
+
+		_ = step.RunsOn(true).Should().BeTrue();
+		_ = step.RunsOn(false).Should().BeTrue();
+	}
 }

@@ -38,11 +38,16 @@ public sealed record FrameworkConfig(
 	/// </summary>
 	public IReadOnlyList<Journey> Journeys { get; } =
 	[
-		.. EnsureDistinct(
-				[.. JourneyDefinitions.SelectMany(static definition => definition.Flatten())],
-				static journey => journey.Name,
-				"Journey names must be unique",
-				nameof(JourneyDefinitions)
+		.. EnsureFoldablesHaveJourneys(
+				EnsureDistinct(
+					[.. JourneyDefinitions.SelectMany(static definition => definition.Flatten())],
+					static journey => journey.Name,
+					"Journey names must be unique",
+					nameof(JourneyDefinitions)
+				),
+				nameof(JourneyDefinitions),
+				DeviceConfigs,
+				nameof(DeviceConfigs)
 			)
 			.OrderByDescending(static journey => journey.Steps.Length),
 	];
@@ -128,5 +133,27 @@ public sealed record FrameworkConfig(
 		return duplicates.Count == 0
 			? items
 			: throw new ArgumentException($"{rule}; duplicates: {string.Join(", ", duplicates)}.", paramName);
+	}
+
+	private static IReadOnlyList<Journey> EnsureFoldablesHaveJourneys(
+		IReadOnlyList<Journey> journeys,
+		string journeysParamName,
+		IReadOnlyList<DeviceConfig> deviceConfigs,
+		string deviceConfigsParamName
+	)
+	{
+		var foldableConfig = deviceConfigs.FirstOrDefault(static config => config.IsFoldable);
+		var foldableJourney = journeys.FirstOrDefault(static journey => journey.RunsOn(true));
+		return foldableConfig is not null && foldableJourney is null
+				? throw new ArgumentException(
+					$"Device config '{foldableConfig.Name}' describes a phone that folds, but no journey comes from a FoldableJourneyDefinition, so its devices would run nothing. Add a FoldableDefinition, or clear IsFoldable.",
+					deviceConfigsParamName
+				)
+			: foldableJourney is not null && foldableConfig is null
+				? throw new ArgumentException(
+					$"Journey '{foldableJourney.Name}' comes from a FoldableJourneyDefinition, but no device config sets IsFoldable, so it would never run. Add a device config that folds, or build it with Definition.",
+					journeysParamName
+				)
+			: journeys;
 	}
 }
