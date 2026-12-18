@@ -1107,6 +1107,7 @@
 			let found = null;        // { name, path } of the journey or branch last found with /, which ← / → open from the graph
 			let picker = null;       // while the picker is open: what openPicker was given, its entries, and the active one
 			let chord = null, chordTimer = null, runEvents = null, clockTimer = null;
+			let rerunTarget = null;  // { journeys, ask } an r chord reruns, and whether to ask which of several
 			// The rerun being watched, built from the events its process reports. `steps` maps a device config to
 			// its "container/step" results; `scope` maps each device config the run covers to the
 			// "container/step" keys it runs there, or null for all of them, which render as pending
@@ -1593,19 +1594,25 @@
 					for (const embed of [false, true]) {
 						const b = document.createElement("button");
 						b.innerHTML = `On ${s.devices}${embed ? " + rebuild app" : ""}<span class="keyhint">r ${embed ? s.key.toUpperCase() : s.key}</span>`;
-						b.addEventListener("click", () => rerunJourneys(journeys, s, embed));
+						b.addEventListener("click", () => rerunJourneys(journeys, s, embed, true));
 						menu.appendChild(b);
 					}
 				}
 				group.append(button, menu);
 				return group;
 			}
-			// Reruns `shown` on the devices `s` names, first asking which of them when there are several. Only
-			// the ones failing somewhere can rerun on the failed devices.
-			function rerunJourneys(shown, s, embed) {
-				const journeys = s.scope === "failed" ? failingAnywhere(shown) : shown;
-				if (journeys.length === 0) { toast(`no device has a failure on ${journeyLabel(shown)}`); return; }
-				if (journeys.length === 1) { rerun(journeys, s.scope, embed); return; }
+			// Reruns `shown` on the devices `s` names, first asking which of the journeys to rerun when there are
+			// several and `ask` is set. Only the ones on this device can rerun on it, and only the ones failing
+			// somewhere can rerun on the failed devices.
+			function rerunJourneys(shown, s, embed, ask) {
+				const journeys = s.scope === "this" ? shown.filter(runsOnSelectedConfig)
+					: s.scope === "failed" ? failingAnywhere(shown)
+					: shown;
+				if (journeys.length === 0) {
+					toast(s.scope === "this" ? `not on ${config}: ${journeyLabel(shown)}` : `no device has a failure on ${journeyLabel(shown)}`);
+					return;
+				}
+				if (journeys.length === 1 || !ask) { rerun(journeys, s.scope, embed); return; }
 				const all = { name: `All ${journeys.length} journeys`, journeys };
 				const each = journeys.map((j) => ({ name: j, journeys: [j] }));
 				openPicker({
@@ -2224,7 +2231,8 @@
 			}
 			// embed = rebuild the app first.
 			const rerun = (journeys, scope, embed) => {
-				const stepsOn = (cfg) => new Set((scope === "failed" ? journeys.filter((j) => failsOn(cfg, j)) : journeys)
+				const stepsOn = (cfg) => new Set(journeys
+					.filter((j) => M.journeys[j].configs.includes(cfg) && (scope !== "failed" || failsOn(cfg, j)))
 					.flatMap(journeyPath)
 					.map((s) => s.container + "/" + s.step));
 				startRerun(
@@ -2450,6 +2458,11 @@
 					e.preventDefault();
 					if (count > 0) { showPickerEntry((picker.active + (e.key === "ArrowDown" ? 1 : -1) + count) % count); }
 				}
+				else if (e.key === "Enter" && e.shiftKey && picker.run) {
+					const { run } = picker;
+					closePicker("cancel");
+					run(e.target.value);
+				}
 				else if (e.key === "Enter") { closePicker("pick"); }
 				else if (e.key === "Escape") { closePicker("cancel"); }
 			});
@@ -2494,7 +2507,7 @@
 					}
 				};
 				openPicker({
-					placeholder: "Find a journey or branch",
+					placeholder: "Find a journey or branch (Shift+Enter: rerun the journeys whose names match)",
 					noMatch: "no journey or branch matches",
 					// Every box, and every journey whose box is named otherwise, as its chip is.
 					matches: (query) => (query === "" ? [] : namesMatching(
@@ -2514,6 +2527,12 @@
 					},
 					cancel: () => show(undefined),
 					leave: () => {},
+					// Every journey whose name matches, on any device, not only the ones this device lists.
+					run: (query) => {
+						const journeys = query === "" ? [] : namesMatching(Object.keys(M.journeys).map((name) => ({ name })), query).map((m) => m.name);
+						if (journeys.length === 0) { toast("no journey matches"); return; }
+						startChord("r", { journeys, ask: false });
+					},
 				});
 			}
 
@@ -2540,6 +2559,8 @@
 					["/", "find a journey or branch by name, or the capitals of its words"],
 					["↑ / ↓", "previous / next match, shown in the graph as you go"],
 					["Enter", "keep the match, which z then opens"],
+					["Shift+Enter then r / a / f", "rerun every journey whose name matches, on this device / all devices / the devices where it is failing"],
+					["Shift+Enter then R / A / F", "the same, rebuilding the app first"],
 					["Esc", "go back to where the graph was"],
 					["← / →", "open the found journey at its last / first step, or the found branch at its own"],
 				]],
@@ -2609,11 +2630,12 @@
 			$("#help").addEventListener("click", (e) => { if (e.target.id === "help") { $("#help").style.display = "none"; } });
 
 			// ---------- keyboard ----------
-			function startChord(prefix) {
+			function startChord(prefix, target) {
 				chord = prefix;
+				rerunTarget = target ?? null;
 				toast(prefix === "R"
 					? "rerun all:  r = as-is   R = + rebuild app   f = failures only   F = failures + rebuild   d = this device   D = this device + rebuild   (Esc cancels)"
-					: `rerun ${journeyLabel(zoomStep.journeys)}:  ${rerunScopes.map((s) => `${s.key} = ${s.devices}`).join("   ")}   Shift = + rebuild app   (Esc cancels)`, true);
+					: `rerun ${journeyLabel(rerunTarget.journeys)}:  ${rerunScopes.map((s) => `${s.key} = ${s.devices}`).join("   ")}   Shift = + rebuild app   (Esc cancels)`, true);
 				clearTimeout(chordTimer);
 				chordTimer = setTimeout(() => { chord = null; }, 4000);
 			}
@@ -2621,8 +2643,8 @@
 				clearTimeout(chordTimer);
 				chord = null;
 				const s = rerunScopes.find((x) => x.key === key.toLowerCase());
-				if (!s || !zoomed) { toast("rerun cancelled"); return; }
-				rerunJourneys(zoomStep.journeys, s, key !== s.key);
+				if (!s) { toast("rerun cancelled"); return; }
+				rerunJourneys(rerunTarget.journeys, s, key !== s.key, rerunTarget.ask);
 			}
 			function resolveAllChord(key) {
 				clearTimeout(chordTimer);
@@ -2687,7 +2709,7 @@
 					e.preventDefault();
 					if (!zoomed) { toast("open a screenshot first"); }
 					else if (zoomStep.journeys.length === 0) { toast("an extraneous file is on no journey"); }
-					else { startChord("r"); }
+					else { startChord("r", { journeys: zoomStep.journeys, ask: true }); }
 					return;
 				}
 				if (k === "R") { e.preventDefault(); startChord("R"); return; }

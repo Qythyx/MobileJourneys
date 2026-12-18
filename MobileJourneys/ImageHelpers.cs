@@ -29,32 +29,38 @@ internal static class ImageHelpers
 	internal static Image<Rgb24> AsImage(this OpenQA.Selenium.Screenshot screenshot) =>
 		Image.Load<Rgb24>(screenshot.AsByteArray);
 
-	/// <summary>Scales mask regions from one coordinate space to another.</summary>
-	/// <param name="regions">Mask regions in the <paramref name="from"/> coordinate space.</param>
-	/// <param name="from">The size of the coordinate space the regions are currently in.</param>
-	/// <param name="to">The size of the coordinate space to scale to.</param>
-	internal static Rectangle[] ScaleMaskRegions(Rectangle[] regions, System.Drawing.Size from, System.Drawing.Size to)
+	/// <summary>
+	/// Maps mask regions from the window's coordinates into the pixels of an image that shows part of it, keeping
+	/// only the part of each region inside the image.
+	/// </summary>
+	/// <param name="regions">Mask regions in the window's coordinates.</param>
+	/// <param name="shownArea">The part of the window the image shows, in the window's coordinates.</param>
+	/// <param name="imageSize">The size of the image.</param>
+	internal static Rectangle[] MapMaskRegions(Rectangle[] regions, Rectangle shownArea, System.Drawing.Size imageSize)
 	{
-		if (regions.Length == 0 || from.Width <= 0)
+		if (regions.Length == 0 || shownArea.Width <= 0)
 		{
 			return regions;
 		}
 
-		var scaleX = (double)to.Width / from.Width;
-		var scaleY = (double)to.Height / from.Height;
+		var scaleX = (double)imageSize.Width / shownArea.Width;
+		var scaleY = (double)imageSize.Height / shownArea.Height;
+		var imageBounds = new Rectangle(System.Drawing.Point.Empty, imageSize);
 		return
 		[
-			.. regions.Select(r =>
-			{
-				// Round outward so the scaled rectangle always fully contains the source region.
-				// Flooring the origin and ceiling the size independently does not guarantee that —
-				// the far edge can land up to a pixel short.
-				var left = (int)Math.Floor(r.X * scaleX);
-				var top = (int)Math.Floor(r.Y * scaleY);
-				var right = (int)Math.Ceiling((r.X + r.Width) * scaleX);
-				var bottom = (int)Math.Ceiling((r.Y + r.Height) * scaleY);
-				return new Rectangle(left, top, right - left, bottom - top);
-			}),
+			.. regions
+				.Select(r =>
+				{
+					// Round outward so the scaled rectangle always fully contains the source region.
+					// Flooring the origin and ceiling the size independently does not guarantee that —
+					// the far edge can land up to a pixel short.
+					var left = (int)Math.Floor((r.X - shownArea.X) * scaleX);
+					var top = (int)Math.Floor((r.Y - shownArea.Y) * scaleY);
+					var right = (int)Math.Ceiling((r.Right - shownArea.X) * scaleX);
+					var bottom = (int)Math.Ceiling((r.Bottom - shownArea.Y) * scaleY);
+					return Rectangle.Intersect(new Rectangle(left, top, right - left, bottom - top), imageBounds);
+				})
+				.Where(r => !r.IsEmpty),
 		];
 	}
 

@@ -11,14 +11,14 @@ namespace MobileJourneys.Tests;
 public sealed class ScreenshotManagerTests
 {
 	[Test]
-	public void ScaleMaskRegionsExpandsToFullyContainRegionWhenScalingRoundsFractionally()
+	public void MapMaskRegionsExpandsToFullyContainRegionWhenScalingRoundsFractionally()
 	{
 		// Scaling 10→6 (×0.6): source pixel [1, 2) maps to target range [0.6, 1.2), touching
 		// target pixel index 1. Flooring the origin and ceiling the size independently would yield
 		// X=0, W=1 — covering only pixel 0 and leaving pixel 1 outside the mask.
 		var regions = new[] { new Rectangle(1, 1, 1, 1) };
 
-		var scaled = ImageHelpers.ScaleMaskRegions(regions, from: new Size(10, 10), to: new Size(6, 6));
+		var scaled = ImageHelpers.MapMaskRegions(regions, new Rectangle(0, 0, 10, 10), new Size(6, 6));
 
 		var r = scaled[0];
 		_ = r.X.Should().BeLessThanOrEqualTo(0);
@@ -54,11 +54,11 @@ public sealed class ScreenshotManagerTests
 	}
 
 	[Test]
-	public void ScaleMaskRegionsScalesAllFourBoundsProportionally()
+	public void MapMaskRegionsScalesAllFourBoundsProportionally()
 	{
 		var regions = new[] { new Rectangle(100, 200, 300, 400) };
 
-		var scaled = ImageHelpers.ScaleMaskRegions(regions, from: new Size(1000, 2000), to: new Size(500, 1000));
+		var scaled = ImageHelpers.MapMaskRegions(regions, new Rectangle(0, 0, 1000, 2000), new Size(500, 1000));
 
 		_ = scaled.Should().ContainSingle();
 		var r = scaled[0];
@@ -69,22 +69,42 @@ public sealed class ScreenshotManagerTests
 	}
 
 	[Test]
-	public void ScaleMaskRegionsReturnsInputUnchangedWhenNoRegions()
+	public void MapMaskRegionsPlacesRegionsRelativeToTheShownArea()
+	{
+		var regions = new[] { new Rectangle(1200, 300, 200, 50) };
+
+		var mapped = ImageHelpers.MapMaskRegions(regions, new Rectangle(1000, 0, 1000, 2000), new Size(1000, 2000));
+
+		_ = mapped.Should().Equal(new Rectangle(200, 300, 200, 50));
+	}
+
+	[Test]
+	public void MapMaskRegionsKeepsOnlyThePartOfEachRegionInsideTheImage()
+	{
+		var regions = new[] { new Rectangle(0, 0, 2400, 100), new Rectangle(2100, 300, 200, 50) };
+
+		var mapped = ImageHelpers.MapMaskRegions(regions, new Rectangle(0, 0, 2000, 2000), new Size(1000, 2000));
+
+		_ = mapped.Should().Equal(new Rectangle(0, 0, 1000, 100));
+	}
+
+	[Test]
+	public void MapMaskRegionsReturnsInputUnchangedWhenNoRegions()
 	{
 		var regions = Array.Empty<Rectangle>();
 
-		var scaled = ImageHelpers.ScaleMaskRegions(regions, from: new Size(100, 100), to: new Size(50, 50));
+		var scaled = ImageHelpers.MapMaskRegions(regions, new Rectangle(0, 0, 100, 100), new Size(50, 50));
 
 		_ = scaled.Should().BeSameAs(regions);
 	}
 
 	[Test]
-	public void ScaleMaskRegionsReturnsInputUnchangedWhenSourceWidthIsZero()
+	public void MapMaskRegionsReturnsInputUnchangedWhenShownAreaWidthIsZero()
 	{
-		// Defensive case: from-size of (0, …) would div-by-zero; method bails out.
+		// An area of width 0 would divide by zero, so the method bails out.
 		var regions = new[] { new Rectangle(10, 10, 20, 20) };
 
-		var scaled = ImageHelpers.ScaleMaskRegions(regions, from: new Size(0, 100), to: new Size(50, 50));
+		var scaled = ImageHelpers.MapMaskRegions(regions, new Rectangle(0, 0, 0, 100), new Size(50, 50));
 
 		_ = scaled.Should().BeSameAs(regions);
 	}
@@ -178,10 +198,15 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeReportsNoBaselineWhenAbsent()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
-		var result = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), key, []);
+		var result = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)),
+			key,
+			[],
+			true
+		);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.NoBaseline);
 	}
@@ -190,10 +215,10 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeKeepsANewCaptureInsteadOfABaselineWhenAbsent()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
-		_ = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), key, []);
+		_ = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), key, [], true);
 
 		_ = storage.ListAllFiles(TestDeviceConfigs.Ios, "Journey").Should().Equal("01 Step [Journey].new.png");
 	}
@@ -202,11 +227,16 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeReturnsPassedWithoutWritingArtifactsWhenMatch()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), []);
 
-		var result = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), key, []);
+		var result = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)),
+			key,
+			[],
+			true
+		);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
 		_ = result.ReportPath.Should().BeNull();
@@ -222,13 +252,18 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeWritesNewAndDiffWhenMismatch()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), []);
 
 		// Compare a red image against the green baseline.
-		var result = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(255, 0, 0)), key, []);
+		var result = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(100, 100, new Rgb24(255, 0, 0)),
+			key,
+			[],
+			true
+		);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.Differed);
 		_ = result.ReportPath.Should().NotBeNull();
@@ -241,12 +276,17 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeWritesNewAndZeroByteFailMarkerWhenDimensionsDiffer()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), []);
 
-		var result = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(80, 100, new Rgb24(0, 128, 0)), key, []);
+		var result = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(80, 100, new Rgb24(0, 128, 0)),
+			key,
+			[],
+			true
+		);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.Differed);
 		_ = result.PixelDiffPercentage.Should().Be(100);
@@ -266,7 +306,7 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeMasksBaselineContentWiderThanTheLiveMask()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		// Seed a baseline (green with a red stripe at x∈[20,40)) whose stored mask is a wide
@@ -279,21 +319,121 @@ public sealed class ScreenshotManagerTests
 		// the narrower live mask x∈[10,20) but inside the baseline's stored mask. The union keeps
 		// it masked, so the comparison passes.
 		var actual = new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0));
-		var result = manager.CompareWithBaselineAndDispose(actual, key, [new Rectangle(10, 0, 10, 100)]);
+		var result = manager.CompareWithBaselineAndDispose(actual, key, [new Rectangle(10, 0, 10, 100)], true);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
+	}
+
+	[Test]
+	public void CompareWithBaselineAndDisposeReplacesAMatchedBaselineWithTheCaptureAndItsLiveMasksWhenRefreshing()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		var manager = new ScreenshotManager(storage, true);
+		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
+		Rectangle[] staleMasks = [new Rectangle(0, 0, 100, 20)];
+		Rectangle[] liveMasks = [new Rectangle(10, 50, 30, 10)];
+		using var capture = new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0));
+		for (var y = 0; y < 20; y++)
+		{
+			for (var x = 0; x < 100; x++)
+			{
+				capture[x, y] = new Rgb24(255, 0, 0);
+			}
+		}
+
+		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), staleMasks);
+		var result = manager.CompareWithBaselineAndDispose(capture.Clone(), key, liveMasks, true);
+
+		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
+		using var baseline = Image.Load<Rgb24>(storage.ReadBaseline(key));
+		_ = ImageHelpers.GetMaskMetadata(baseline.Metadata).Should().Equal(liveMasks);
+		_ = baseline[50, 10].Should().Be(new Rgb24(255, 0, 0));
+	}
+
+	[Test]
+	public void CompareWithBaselineAndDisposeKeepsAMatchedBaselineWhenRefreshingWithACaptureThatIsNotStill()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		var manager = new ScreenshotManager(storage, true);
+		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
+		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), [new Rectangle(0, 0, 100, 20)]);
+		var seeded = storage.ReadBaseline(key);
+		var capture = new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0));
+		capture[50, 10] = new Rgb24(255, 0, 0);
+
+		var result = manager.CompareWithBaselineAndDispose(capture, key, [], false);
+
+		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
+		_ = storage.ReadBaseline(key).Should().Equal(seeded);
+	}
+
+	[Test]
+	public void CompareWithBaselineAndDisposeKeepsAMatchedBaselineStoredWithTheSameMasksWhenRefreshing()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		var manager = new ScreenshotManager(storage, true);
+		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
+		Rectangle[] masks = [new Rectangle(0, 0, 100, 20)];
+		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), masks);
+		var seeded = storage.ReadBaseline(key);
+		var capture = new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0));
+		capture[50, 50] = new Rgb24(0, 129, 0);
+
+		var result = manager.CompareWithBaselineAndDispose(capture, key, masks, true);
+
+		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
+		_ = storage.ReadBaseline(key).Should().Equal(seeded);
+	}
+
+	[Test]
+	public void CompareWithBaselineAndDisposeKeepsAMatchedBaselineStoredWithOtherMasksWhenNotRefreshing()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		var manager = new ScreenshotManager(storage, false);
+		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
+		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), [new Rectangle(0, 0, 100, 20)]);
+		var seeded = storage.ReadBaseline(key);
+
+		var result = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)),
+			key,
+			[new Rectangle(10, 50, 30, 10)],
+			true
+		);
+
+		_ = result.Outcome.Should().Be(ScreenshotOutcome.Matched);
+		_ = storage.ReadBaseline(key).Should().Equal(seeded);
+	}
+
+	[Test]
+	public void CompareWithBaselineAndDisposeKeepsADifferingBaselineWhenRefreshing()
+	{
+		var storage = new InMemoryScreenshotStorage();
+		var manager = new ScreenshotManager(storage, true);
+		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
+
+		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), []);
+		_ = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(255, 0, 0)), key, [], true);
+
+		using var baseline = Image.Load<Rgb24>(storage.ReadBaseline(key));
+		_ = baseline[50, 50].Should().Be(new Rgb24(0, 128, 0));
 	}
 
 	[Test]
 	public void CompareWithBaselineAndDisposeStoresTheLiveMasksInTheNewCapture()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 		Rectangle[] liveMasks = [new Rectangle(10, 0, 30, 100)];
 
 		SeedBaseline(storage, key, new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0)), []);
-		_ = manager.CompareWithBaselineAndDispose(new Image<Rgb24>(100, 100, new Rgb24(255, 0, 0)), key, liveMasks);
+		_ = manager.CompareWithBaselineAndDispose(
+			new Image<Rgb24>(100, 100, new Rgb24(255, 0, 0)),
+			key,
+			liveMasks,
+			true
+		);
 
 		using var newCapture = Image.Load(storage.ReadNewScreenshot(key));
 		_ = ImageHelpers.GetMaskMetadata(newCapture.Metadata).Should().Equal(liveMasks);
@@ -303,7 +443,7 @@ public sealed class ScreenshotManagerTests
 	public void CompareWithBaselineAndDisposeFailsWhenLiveMaskTooNarrowAndBaselineStoredNoMask()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		// Same scenario, but the baseline carries no stored mask (older baseline / no masking on
@@ -314,7 +454,7 @@ public sealed class ScreenshotManagerTests
 		SeedBaseline(storage, key, baseline, []);
 
 		var actual = new Image<Rgb24>(100, 100, new Rgb24(0, 128, 0));
-		var result = manager.CompareWithBaselineAndDispose(actual, key, [new Rectangle(10, 0, 10, 100)]);
+		var result = manager.CompareWithBaselineAndDispose(actual, key, [new Rectangle(10, 0, 10, 100)], true);
 
 		_ = result.Outcome.Should().Be(ScreenshotOutcome.Differed);
 	}
@@ -323,7 +463,7 @@ public sealed class ScreenshotManagerTests
 	public void WriteFailScreenshotStoresTheDetailsInTheImageItWrote()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		using var stream = new MemoryStream();
@@ -340,7 +480,7 @@ public sealed class ScreenshotManagerTests
 	public void WriteFailScreenshotKeepsTheDetailsWhenTheCaptureFailedToo()
 	{
 		var storage = new InMemoryScreenshotStorage();
-		var manager = new ScreenshotManager(storage);
+		var manager = new ScreenshotManager(storage, false);
 		var key = new TestStep(TestDeviceConfigs.Ios, "Journey", "01 Step", "Journey");
 
 		// A dead session answers a screenshot request the same way it answers everything else, so the

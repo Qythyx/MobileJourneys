@@ -42,8 +42,8 @@ public sealed class TestDriver(
 )
 {
 	/// <summary>
-	/// A mask ID that leaves out everything below <see cref="DeviceConfig.NotificationBannerBottom"/>,
-	/// so a step compares only the notification banner. It names no element; the app need not carry it.
+	/// A mask ID that leaves out everything below the notification banner <see cref="WaitForNotificationBanner"/>
+	/// found, so a step compares only the banner. It names no element; the app need not carry it.
 	/// </summary>
 	public const string AutomationIdBelowNotification = "ScreenBelowNotification";
 
@@ -99,20 +99,6 @@ public sealed class TestDriver(
 	}
 
 	/// <summary>
-	/// Screenshot pixels per viewport unit, measured once per screen the app is on. Positions taken off a
-	/// screenshot and positions handed to a tap are in different spaces on a device that renders
-	/// above 1x, so one has to be converted into the other. Measured rather than assumed per
-	/// platform, since the two spaces coincide on some devices and not on others.
-	/// <para/>
-	/// Any comparison already made on the screen fills this in; measuring it here instead costs a
-	/// capture, which a caller racing a banner that dismisses itself cannot spare.
-	/// </summary>
-	private double _screenScale;
-
-	private void RecordScreenScale(int imageHeight, int windowHeight) =>
-		_screenScale = (double)imageHeight / windowHeight;
-
-	/// <summary>
 	/// When set, <see cref="DoActionAndCompareWithBaseline"/> compares this capture instead of
 	/// taking an Appium screenshot, and takes ownership of it. Set by
 	/// <see cref="WaitForNotificationBanner"/>, so the step is compared on the very frame that
@@ -120,7 +106,11 @@ public sealed class TestDriver(
 	/// </summary>
 	private Image<Rgb24>? _bannerScreenshot;
 
-	private Image<Rgb24>? _emptyBannerRegion;
+	/// <summary>
+	/// The notification banner <see cref="WaitForNotificationBanner"/> last found, in the window's coordinates, until
+	/// it is tapped, the app is relaunched or the app moves to another screen.
+	/// </summary>
+	private Rectangle? _notificationBanner;
 
 	/// <summary>
 	/// The screen the app is on: read from the device when first needed on a phone that folds, and kept up to
@@ -134,8 +124,8 @@ public sealed class TestDriver(
 
 	/// <summary>
 	/// Moves the app to a screen of a phone that folds unless it is already there, then waits until the app has
-	/// settled. Measures again what this session measured on the screen it left: the status bar, the home
-	/// indicator, the screen scale and an empty notification banner region.
+	/// settled. Measures again what this session measured on the screen it left: the status bar and the home
+	/// indicator, and forgets the notification banner found there.
 	/// </summary>
 	/// <param name="screen">The screen to move the app to.</param>
 	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
@@ -166,11 +156,7 @@ public sealed class TestDriver(
 	private void RemeasureScreen()
 	{
 		SystemMasks = null;
-		_screenScale = 0;
-		if (_emptyBannerRegion is not null)
-		{
-			CaptureEmptyBannerRegion();
-		}
+		_notificationBanner = null;
 	}
 
 	/// <summary>Returns the device UDID/transport-ID this driver is connected to.</summary>
@@ -204,6 +190,7 @@ public sealed class TestDriver(
 
 	private void LaunchApp(IJourneyEnvironment environment)
 	{
+		_notificationBanner = null;
 		AdoptEnvironment(environment);
 		Config.LaunchApp(App, environment, backendUrlVariable);
 		WaitUntilAppIsSettled();
@@ -569,7 +556,7 @@ public sealed class TestDriver(
 			action();
 		}
 
-		var windowSize = App.Manage().Window.Size;
+		var capturedArea = Config.GetCapturedArea(App, Screen);
 		// Measured before the capture, not after it. A step that masks an element is usually masking
 		// one that only exists while the action's work is in flight, and a screenshot is a slow round
 		// trip — taking it first spends the element's whole lifetime before anyone looks for it.
@@ -581,22 +568,34 @@ public sealed class TestDriver(
 
 		Rectangle[] MaskRegionsFor(Image image, bool showsBanner)
 		{
-			RecordScreenScale(image.Height, windowSize.Height);
-			var scaled = ImageHelpers.ScaleMaskRegions(
+			var imageSize = new System.Drawing.Size(image.Width, image.Height);
+			var elementAndSystemMasks = ImageHelpers.MapMaskRegions(
 				[.. maskElements.Concat(SystemMasks)],
-				windowSize,
-				new System.Drawing.Size(image.Width, image.Height)
+				capturedArea,
+				imageSize
 			);
-
-			// The banner's bounds are configured in the captured image's own pixels, so these regions
-			// join the others only once they have been scaled into that same space.
+			Rectangle? banner =
+				_notificationBanner is { } found
+				&& ImageHelpers.MapMaskRegions([found], capturedArea, imageSize) is [var mapped]
+					? mapped
+					: null;
 			return
 			[
-				.. scaled,
-				.. masksBelowNotification ? [BelowNotificationMask(image)] : Array.Empty<Rectangle>(),
-				.. showsBanner ? Config.GetNotificationBannerMasks(_screenScale) : [],
+				.. elementAndSystemMasks,
+				.. masksBelowNotification ? [BelowNotificationMask(image, banner)] : Array.Empty<Rectangle>(),
+				.. showsBanner && banner is { } shown
+					? Config.GetNotificationBannerMasks(shown, (double)image.Height / capturedArea.Height)
+					: [],
 			];
 		}
+
+		static Rectangle BelowNotificationMask(Image image, Rectangle? banner) =>
+			banner is { } shown
+				? new(0, shown.Bottom, image.Width, image.Height - shown.Bottom)
+				: throw new InvalidOperationException(
+					$"{nameof(AutomationIdBelowNotification)} masks below a banner {nameof(WaitForNotificationBanner)} "
+						+ "found, and no banner was found."
+				);
 
 		if (prefetchMasks)
 		{
@@ -606,7 +605,12 @@ public sealed class TestDriver(
 		if (_bannerScreenshot is { } captured)
 		{
 			_bannerScreenshot = null;
-			return screenshotManager.CompareWithBaselineAndDispose(captured, testStep, MaskRegionsFor(captured, true));
+			return screenshotManager.CompareWithBaselineAndDispose(
+				captured,
+				testStep,
+				MaskRegionsFor(captured, true),
+				masksBelowNotification
+			);
 		}
 
 		// A capture costs a second or two on a loaded device, so the budget buys a handful of samples,
@@ -634,14 +638,20 @@ public sealed class TestDriver(
 			elapsed = stopwatch.Elapsed;
 			maskRegions = previousImage is null ? MaskRegionsFor(screenshot, false) : maskRegions;
 
+			var isStill =
+				previousImage is not null && ImageHelpers.AreImagesEqual(screenshot, previousImage, maskRegions);
+			// A capture that would replace its baseline has to be still: the baseline's stored masks can hide part
+			// of the screen that is still changing, such as a status bar fading back in.
 			var done = baseline is not null
 				? baseline.Matches(screenshot, maskRegions)
-				: previousImage is not null && ImageHelpers.AreImagesEqual(screenshot, previousImage, maskRegions);
+					&& (isStill || !screenshotManager.ReplacesMatchedBaseline(baseline.StoredMasks, maskRegions))
+				: isStill;
+
 			if (done)
 			{
 				timings.RecordWait(WaitKind.Screen, stopwatch.Elapsed, true);
 				previousImage?.Dispose();
-				return screenshotManager.CompareWithBaselineAndDispose(screenshot, testStep, maskRegions);
+				return screenshotManager.CompareWithBaselineAndDispose(screenshot, testStep, maskRegions, isStill);
 			}
 
 			previousImage?.Dispose();
@@ -649,7 +659,12 @@ public sealed class TestDriver(
 		}
 
 		timings.RecordWait(WaitKind.Screen, stopwatch.Elapsed, false);
-		return screenshotManager.CompareWithBaselineAndDispose(previousImage!, testStep, maskRegions);
+		return screenshotManager.CompareWithBaselineAndDispose(
+			previousImage ?? throw new UnreachableException($"{nameof(previousImage)} is null."),
+			testStep,
+			maskRegions,
+			false
+		);
 	}
 
 	private Rectangle GetElementRectangle(string automationId)
@@ -657,12 +672,6 @@ public sealed class TestDriver(
 		var element = FindElement(automationId);
 		return new(element.Location.X, element.Location.Y, element.Size.Width, element.Size.Height);
 	}
-
-	/// <summary>Everything under a notification banner, in the captured image's pixels.</summary>
-	/// <param name="image">The capture the region is being masked out of.</param>
-	/// <returns>The region spanning the full width from the banner's bottom edge down.</returns>
-	private Rectangle BelowNotificationMask(Image image) =>
-		new(0, Config.NotificationBannerBottom, image.Width, image.Height - Config.NotificationBannerBottom);
 
 	/// <summary>Swipes a single finger across an element, between two points given relative to its top-left corner.</summary>
 	/// <param name="element">The element swiped across.</param>
@@ -715,7 +724,11 @@ public sealed class TestDriver(
 	{
 		if (Holds(IsAlertPresent, timeout))
 		{
-			Config.DismissDefaultAlert(App.SwitchTo().Alert());
+			// The system's not-responding dialog reads as an alert, but has neither button a dismissal looks for.
+			if (!ClearNotRespondingDialog())
+			{
+				Config.DismissDefaultAlert(App.SwitchTo().Alert());
+			}
 
 			// Allow the alert dismissal animation to complete before the next action.
 			WaitForAppToSettle(300);
@@ -723,14 +736,24 @@ public sealed class TestDriver(
 	}
 
 	/// <summary>
-	/// Clears the system's "the app is not responding" dialog if the device has raised one over the
-	/// app, so that the next journey starts on the app's own screen.
+	/// Clears the "not responding" dialog the system raises over the app when the app, or a part of
+	/// the system such as its System UI, stops responding, so that the next journey starts on the
+	/// app's own screen, and records in <see cref="HasClearedNotRespondingDialog"/> that one was cleared.
 	/// </summary>
-	/// <returns>
-	/// Whether one was showing, which makes whatever the journey just reported a description of the
-	/// device rather than of the app.
-	/// </returns>
-	public bool ClearNotRespondingDialog() => Config.ClearNotRespondingDialog(App);
+	/// <returns>Whether one was showing.</returns>
+	public bool ClearNotRespondingDialog()
+	{
+		var cleared = Config.ClearNotRespondingDialog(App);
+		HasClearedNotRespondingDialog |= cleared;
+		return cleared;
+	}
+
+	/// <summary>
+	/// Whether <see cref="ClearNotRespondingDialog"/> has cleared a dialog since this was last set to <c>false</c>.
+	/// A journey that cleared one ran on a device that stopped responding, so whatever it reports describes the
+	/// device rather than the app.
+	/// </summary>
+	internal bool HasClearedNotRespondingDialog { get; set; }
 
 	/// <summary>
 	/// Finds and taps a specific button within a visible alert/dialog by its label text.
@@ -770,48 +793,14 @@ public sealed class TestDriver(
 	}
 
 	/// <summary>
-	/// Polls until the banner's region stops changing, and keeps that as what
-	/// <see cref="WaitForNotificationBanner"/> compares against.
-	/// <para/>
-	/// Must run before the notification is scheduled. Captured with the banner already up, it
-	/// describes the banner as the background, and the wait can no longer see it.
+	/// Waits until the system reports a notification banner, and then until two captures of the top of the screen
+	/// taken after that are alike, so the banner has finished sliding in. Leaves the later capture for the step's
+	/// baseline comparison, and the banner's bounds for its masks and <see cref="TapNotificationBanner"/>.
 	/// </summary>
-	public void CaptureEmptyBannerRegion()
-	{
-		_emptyBannerRegion?.Dispose();
-		_emptyBannerRegion = null;
-
-		var stopwatch = Stopwatch.StartNew();
-		var previous = CaptureBannerRegion();
-		while (stopwatch.Elapsed < WaitBudget)
-		{
-			cancellationToken.ThrowIfCancellationRequested();
-			var current = CaptureBannerRegion();
-			if (ImageHelpers.AreImagesEqual(current, previous, []))
-			{
-				timings.RecordWait(WaitKind.Screen, stopwatch.Elapsed, true);
-				previous.Dispose();
-				_emptyBannerRegion = current;
-				return;
-			}
-
-			previous.Dispose();
-			previous = current;
-		}
-
-		// Never settled — the wait's own stability check still has to agree with whatever this is.
-		timings.RecordWait(WaitKind.Screen, stopwatch.Elapsed, false);
-		_emptyBannerRegion = previous;
-	}
-
-	/// <summary>
-	/// Waits for a notification banner by polling the banner's region until it both differs from
-	/// <see cref="CaptureEmptyBannerRegion"/>'s capture and has stopped changing — so a banner already
-	/// on screen when the wait starts counts, rather than being taken for the background. Leaves the
-	/// winning screenshot for the step's baseline comparison.
-	/// </summary>
-	/// <exception cref="InvalidOperationException">Thrown when no empty region was captured.</exception>
-	/// <exception cref="TimeoutException">Thrown when no banner appears before the wait budget runs out.</exception>
+	/// <exception cref="TimeoutException">
+	/// Thrown when the wait budget runs out before a banner appears, or before one that appeared holds still for two
+	/// captures, as when it leaves first.
+	/// </exception>
 	public void WaitForNotificationBanner() =>
 		_ = Measured(
 			WaitKind.Notification,
@@ -824,51 +813,50 @@ public sealed class TestDriver(
 
 	private void PollForNotificationBanner()
 	{
-		// Consumed here, so a second wait cannot quietly measure against an earlier step's screen.
-		using var emptyRegion =
-			_emptyBannerRegion
-			?? throw new InvalidOperationException(
-				$"{nameof(CaptureEmptyBannerRegion)} has to run before the notification is "
-					+ "scheduled, so this wait has a banner-free view of the region to compare against."
-			);
-		_emptyBannerRegion = null;
-
 		var stopwatch = Stopwatch.StartNew();
-		var previous = CaptureBannerRegion();
-
-		while (stopwatch.Elapsed < WaitBudget)
+		// The top of the screen as last captured while the system reported a banner.
+		Image<Rgb24>? previous = null;
+		var wasReported = false;
+		try
 		{
-			cancellationToken.ThrowIfCancellationRequested();
-			var screen = CaptureScreenWithSystemUi();
-			var current = CropToBannerRegion(screen);
-			var showsBanner = !ImageHelpers.AreImagesEqual(current, emptyRegion, []);
-			if (showsBanner && ImageHelpers.AreImagesEqual(current, previous, []))
+			while (stopwatch.Elapsed < WaitBudget)
 			{
-				previous.Dispose();
-				current.Dispose();
-				_bannerScreenshot?.Dispose();
-				_bannerScreenshot = screen;
-				return;
-			}
+				cancellationToken.ThrowIfCancellationRequested();
+				if (Config.FindNotificationBanner(App) is not { } banner)
+				{
+					previous?.Dispose();
+					previous = null;
+					continue;
+				}
 
-			screen.Dispose();
-			previous.Dispose();
-			previous = current;
+				wasReported = true;
+
+				var screen = CaptureScreenWithSystemUi();
+				var current = CropToBannerRegion(screen);
+				if (previous is not null && ImageHelpers.AreImagesEqual(current, previous, []))
+				{
+					current.Dispose();
+					_bannerScreenshot?.Dispose();
+					_bannerScreenshot = screen;
+					_notificationBanner = banner;
+					return;
+				}
+
+				screen.Dispose();
+				previous?.Dispose();
+				previous = current;
+			}
+		}
+		finally
+		{
+			previous?.Dispose();
 		}
 
-		previous.Dispose();
 		throw new TimeoutException(
-			$"No notification banner appeared over rows {Config.NotificationBannerTop}-"
-				+ $"{Config.NotificationBannerBottom} within {WaitBudget.TotalSeconds}s"
+			wasReported
+				? $"A notification banner appeared but never held still for two captures within {WaitBudget.TotalSeconds}s"
+				: $"No notification banner appeared within {WaitBudget.TotalSeconds}s"
 		);
-	}
-
-	/// <summary>Captures the device's screen and keeps only the rows its notification banner occupies.</summary>
-	/// <returns>The banner's rows of a fresh capture.</returns>
-	private Image<Rgb24> CaptureBannerRegion()
-	{
-		using var screen = CaptureScreenWithSystemUi();
-		return CropToBannerRegion(screen);
 	}
 
 	/// <summary>Captures the screen with system UI drawn over the app, and logs how long the capture took.</summary>
@@ -881,15 +869,11 @@ public sealed class TestDriver(
 		return screen;
 	}
 
-	/// <summary>Copies out the rows this device config's notification banner occupies.</summary>
+	/// <summary>Copies out the rows a notification banner appears in: the top third of the screen.</summary>
 	/// <param name="screen">A full-screen capture, left as it was.</param>
-	/// <returns>The banner's rows of that capture.</returns>
-	private Image<Rgb24> CropToBannerRegion(Image<Rgb24> screen)
-	{
-		var top = Math.Clamp(Config.NotificationBannerTop, 0, screen.Height);
-		var bottom = Math.Clamp(Config.NotificationBannerBottom, top, screen.Height);
-		return screen.Clone(x => x.Crop(new SixLabors.ImageSharp.Rectangle(0, top, screen.Width, bottom - top)));
-	}
+	/// <returns>Those rows of that capture.</returns>
+	private static Image<Rgb24> CropToBannerRegion(Image<Rgb24> screen) =>
+		screen.Clone(x => x.Crop(new SixLabors.ImageSharp.Rectangle(0, 0, screen.Width, screen.Height / 3)));
 
 	/// <summary>
 	/// Checks whether the app process has exited (actual crash) using Appium's queryAppState.
@@ -941,18 +925,18 @@ public sealed class TestDriver(
 	/// </summary>
 	public void ClearAppLogs() => Config.ClearAppLogs(GetDeviceId());
 
-	/// <summary>
-	/// Queries the device's status bar height via the Appium driver.
-	/// </summary>
-	private Rectangle GetStatusBarMask() => new(0, 0, App.Manage().Window.Size.Width, Config.GetStatusBarHeight(App));
+	/// <summary>Measures the band across the top of the window left out of comparisons for the status bar.</summary>
+	private Rectangle GetStatusBarMask() =>
+		new(0, 0, App.Manage().Window.Size.Width, Config.GetStatusBarMaskHeight(App));
 
 	/// <summary>
-	/// Queries the device's home indicator / navigation bar height via the Appium driver.
+	/// Measures the band across the bottom of the window left out of comparisons for the home indicator or navigation
+	/// bar.
 	/// </summary>
 	private Rectangle GetHomeIndicatorMask()
 	{
 		var windowSize = App.Manage().Window.Size;
-		var height = Config.GetHomeIndicatorHeight(App);
+		var height = Config.GetHomeIndicatorMaskHeight(GetDeviceId());
 		return new(0, windowSize.Height - height, windowSize.Width, height);
 	}
 
@@ -976,33 +960,31 @@ public sealed class TestDriver(
 	}
 
 	/// <summary>
-	/// Taps the notification banner at the top of the screen. The banner must be visible
-	/// (e.g., on the home screen after a push notification). Uses W3C Actions to tap the
-	/// middle of where notification banners appear on this device.
+	/// Taps the middle of the notification banner. The banner must be visible (e.g., on the home screen
+	/// after a push notification); its bounds are those <see cref="WaitForNotificationBanner"/> found, unless the app
+	/// has since been relaunched, moved to another screen or tapped a banner, and otherwise those the system reports now.
 	/// </summary>
+	/// <exception cref="InvalidOperationException">Thrown when the system shows no banner.</exception>
 	public void TapNotificationBanner()
 	{
-		var size = App.Manage().Window.Size;
+		var banner =
+			_notificationBanner
+			?? Config.FindNotificationBanner(App)
+			?? throw new InvalidOperationException("No notification banner is showing to tap.");
 		var finger = new PointerInputDevice(PointerKind.Touch, "finger");
-		var bannerCenter = (Config.NotificationBannerTop + Config.NotificationBannerBottom) / 2.0;
-		if (_screenScale == 0)
-		{
-			using var screenshot = Config.CaptureScreen(App, GetDeviceId(), Screen, false);
-			RecordScreenScale(screenshot.Height, App.Manage().Window.Size.Height);
-		}
-
 		var sequence = new ActionSequence(finger, 0)
 			.AddAction(
 				finger.CreatePointerMove(
 					CoordinateOrigin.Viewport,
-					size.Width / 2,
-					(int)Math.Round(bannerCenter / _screenScale),
+					banner.X + (banner.Width / 2),
+					banner.Y + (banner.Height / 2),
 					TimeSpan.Zero
 				)
 			)
 			.AddAction(finger.CreatePointerDown(MouseButton.Left))
 			.AddAction(finger.CreatePointerUp(MouseButton.Left));
 		App.PerformActions([sequence]);
+		_notificationBanner = null;
 	}
 
 	/// <summary>

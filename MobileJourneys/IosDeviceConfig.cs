@@ -23,8 +23,6 @@ namespace MobileJourneys;
 /// </param>
 /// <param name="AppIdentifier">Bundle ID (e.g., "jp.beercats.beerbox").</param>
 /// <param name="AppBinaryPath">Absolute path to the .app bundle.</param>
-/// <param name="NotificationBannerTop">Where a notification banner's top edge sits on this device, in screenshot pixels.</param>
-/// <param name="NotificationBannerBottom">Where a notification banner's bottom edge sits on this device, in screenshot pixels.</param>
 /// <param name="ColorTolerance">Permitted per-pixel color delta (sum of R, G, B deltas) when comparing against baselines.</param>
 /// <param name="MaxDiffPixelPercentage">Percentage of pixels permitted to exceed <paramref name="ColorTolerance"/> before the step fails.</param>
 public sealed record IosDeviceConfig(
@@ -34,8 +32,6 @@ public sealed record IosDeviceConfig(
 	CultureInfo AppLocale,
 	string AppIdentifier,
 	string AppBinaryPath,
-	int NotificationBannerTop,
-	int NotificationBannerBottom,
 	int ColorTolerance,
 	double MaxDiffPixelPercentage
 ) : DeviceConfig(PlatformVersion, Name, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
@@ -58,19 +54,49 @@ public sealed record IosDeviceConfig(
 	/// With <see cref="MasksNotificationBannerAppIcon"/> set, leaves out the column holding the app icon, from
 	/// a little left of the icon to a little right of it, over the banner's full height.
 	/// </remarks>
-	internal override Rectangle[] GetNotificationBannerMasks(double screenScale)
+	internal override Rectangle[] GetNotificationBannerMasks(Rectangle banner, double screenScale)
 	{
-		// iOS draws the icon 38pt square, 22pt from the screen's left edge, with the banner's text starting
+		// iOS draws the icon 38pt square, 14pt in from the banner's left edge, with the banner's text starting
 		// about 12pt to its right. The margin absorbs the icon's antialiased edge.
-		const double IconLeft = 22;
+		const double IconInset = 14;
 		const double IconWidth = 38;
 		const double Margin = 3;
-		var left = (int)Math.Floor((IconLeft - Margin) * screenScale);
-		var right = (int)Math.Ceiling((IconLeft + IconWidth + Margin) * screenScale);
-		return MasksNotificationBannerAppIcon
-			? [new(left, NotificationBannerTop, right - left, NotificationBannerBottom - NotificationBannerTop)]
-			: [];
+		var left = (int)Math.Floor(banner.X + ((IconInset - Margin) * screenScale));
+		var right = (int)Math.Ceiling(banner.X + ((IconInset + IconWidth + Margin) * screenScale));
+		return MasksNotificationBannerAppIcon ? [new(left, banner.Y, right - left, banner.Height)] : [];
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>
+	/// The banner belongs to SpringBoard rather than the app, so the session's queries go to SpringBoard while
+	/// it is looked for, and afterwards to whichever app is active again, as the session starts with.
+	/// </remarks>
+	internal override Rectangle? FindNotificationBanner(AppiumDriver driver)
+	{
+		var ios = (IOSDriver)driver;
+		ios.SetSetting(DefaultActiveApplicationSetting, SpringBoardBundleId);
+		try
+		{
+			return driver.FindElements(MobileBy.AccessibilityId("NotificationShortLookView")) is [var banner, ..]
+				? new Rectangle(banner.Location, banner.Size)
+				: null;
+		}
+		finally
+		{
+			ios.SetSetting(DefaultActiveApplicationSetting, ActiveApplicationChosenByDriver);
+		}
+	}
+
+	/// <summary>The driver setting naming the app the session's queries go to.</summary>
+	private const string DefaultActiveApplicationSetting = "defaultActiveApplication";
+
+	private const string SpringBoardBundleId = "com.apple.springboard";
+
+	/// <summary>
+	/// The <see cref="DefaultActiveApplicationSetting"/> value under which the driver sends queries to the app that is
+	/// active, or to SpringBoard while a system alert shows and <c>respectSystemAlerts</c> is on.
+	/// </summary>
+	private const string ActiveApplicationChosenByDriver = "auto";
 
 	internal override void ConfigureAppiumOptions(AppiumOptions options)
 	{
@@ -504,11 +530,13 @@ public sealed record IosDeviceConfig(
 
 	private const int HostToolBuildTimeoutSeconds = 60;
 
-	internal override int GetStatusBarHeight(AppiumDriver driver) =>
-		driver.GetDict("mobile: deviceScreenInfo").GetDict("statusBarSize").GetInt("height");
+	// iOS can't be asked where the status bar is, since on a simulator that folds it sits in a corner and the height
+	// reported for it is taller than the screen. Nothing is masked, because OnBeforeTests fixes what the status bar
+	// shows.
+	internal override int GetStatusBarMaskHeight(AppiumDriver driver) => 0;
 
 	// Can't probe the home indicator height from Appium — hardcode the standard 34pt.
-	internal override int GetHomeIndicatorHeight(AppiumDriver driver) => 34;
+	internal override int GetHomeIndicatorMaskHeight(string deviceId) => 34;
 
 	internal override void SetSystemTheme(string deviceId, bool isLightTheme) =>
 		ProcessRunner.Run("xcrun", ["simctl", "ui", deviceId, "appearance", isLightTheme ? "light" : "dark"]);
@@ -777,6 +805,38 @@ public sealed record IosDeviceConfig(
 		// The spell checker underlines a typed test value it does not know, some time after the
 		// input is left, so whether a screenshot carries the underline is a race.
 		WritePreference("com.apple.keyboard.preferences", "KeyboardCheckSpelling", false);
+
+		// The status bar shows the time, the battery and the signal, which differ from one run to the next.
+		var statusBar = ProcessRunner.RunWithResult(
+			"xcrun",
+			[
+				"simctl",
+				"status_bar",
+				deviceId,
+				"override",
+				"--time",
+				"9:41",
+				"--dataNetwork",
+				"wifi",
+				"--wifiMode",
+				"active",
+				"--wifiBars",
+				"3",
+				"--cellularMode",
+				"notSupported",
+				"--batteryState",
+				"charged",
+				"--batteryLevel",
+				"100",
+			]
+		);
+		if (statusBar is not { ExitCode: 0 })
+		{
+			throw new InvalidOperationException(
+				$"`xcrun simctl status_bar override` failed on {deviceId}: {statusBar?.Error.Trim()}"
+			);
+		}
+
 		driver.DismissAlertIfPresent(TimeSpan.FromSeconds(5));
 
 		void WritePreference(string domain, string key, bool value) =>

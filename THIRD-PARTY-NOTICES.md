@@ -4,8 +4,8 @@ MobileJourneys includes code from the projects below, under their licences.
 
 ## devicehubctl
 
-[`MobileJourneys/Framework/HingeHelper.m`](MobileJourneys/Framework/HingeHelper.m), which folds and
-unfolds the iPhone Duo simulator, is adapted from the hinge helper of
+[`MobileJourneys/SimulatorTools/HingeHelper.m`](MobileJourneys/SimulatorTools/HingeHelper.m), which
+folds and unfolds the iPhone Duo simulator, is adapted from the hinge helper of
 [devicehubctl](https://github.com/ChrisThoma/devicehubctl).
 
 ```text

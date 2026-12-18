@@ -33,6 +33,7 @@ public sealed class RunOptionsTests
 		_ = options.Filters.Should().BeEmpty();
 		_ = options.JourneyNames.Should().BeEmpty();
 		_ = options.Rerun.Should().BeFalse();
+		_ = options.RefreshBaselines.Should().BeFalse();
 		_ = options.ReportTo.Should().BeNull();
 	}
 
@@ -115,6 +116,15 @@ public sealed class RunOptionsTests
 
 		_ = options.Mode.Should().Be(RunMode.Run);
 		_ = options.Rerun.Should().BeTrue();
+	}
+
+	[Test]
+	public void RefreshBaselinesAppliesToARun()
+	{
+		var options = RunOptions.Parse(["--run", "--refresh-baselines"]);
+
+		_ = options.Mode.Should().Be(RunMode.Run);
+		_ = options.RefreshBaselines.Should().BeTrue();
 	}
 
 	[Test]

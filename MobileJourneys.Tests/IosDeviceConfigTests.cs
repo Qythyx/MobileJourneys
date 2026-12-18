@@ -171,30 +171,25 @@ public sealed class IosDeviceConfigTests
 			.Should()
 			.Equal("AAAA", "BBBB");
 
-	// The banner's rows and scale are an iPhone 18 Pro's, whose captures show the icon at x 66-180 and the text from x 218.
-	[TestCase(3.0, 57, 132)]
-	// A fractional scale rounds both edges outward: 19pt and 63pt land on 47.5 and 157.5.
-	[TestCase(2.5, 47, 111)]
+	// The banner and scale are an iPhone 18 Pro's, whose captures show the banner from x 24, the icon at x 66-180
+	// and the text from x 218.
+	[TestCase(3.0, 24, 57, 132)]
+	// A fractional scale rounds both edges outward: 11pt and 55pt in from the banner land on 47.5 and 157.5.
+	[TestCase(2.5, 20, 47, 111)]
 	public void GetNotificationBannerMasksCoversTheAppIconColumnOverTheBannersRows(
 		double screenScale,
+		int bannerLeft,
 		int left,
 		int width
 	) =>
-		_ = (
-			TestDeviceConfigs.Ios with
-			{
-				NotificationBannerTop = 176,
-				NotificationBannerBottom = 412,
-				MasksNotificationBannerAppIcon = true,
-			}
-		)
-			.GetNotificationBannerMasks(screenScale)
+		_ = (TestDeviceConfigs.Ios with { MasksNotificationBannerAppIcon = true })
+			.GetNotificationBannerMasks(new Rectangle(bannerLeft, 176, 1000, 236), screenScale)
 			.Should()
 			.Equal(new Rectangle(left, 176, width, 236));
 
 	[Test]
 	public void GetNotificationBannerMasksLeavesTheAppIconInUnlessAsked() =>
-		_ = TestDeviceConfigs.Ios.GetNotificationBannerMasks(3).Should().BeEmpty();
+		_ = TestDeviceConfigs.Ios.GetNotificationBannerMasks(new Rectangle(24, 176, 1000, 236), 3).Should().BeEmpty();
 
 	private sealed class TempContainer : IDisposable
 	{

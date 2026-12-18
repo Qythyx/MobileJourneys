@@ -80,4 +80,21 @@ public sealed class JourneyTests
 		_ = journey.RunsOn(true).Should().BeTrue();
 		_ = journey.RunsOn(false).Should().BeFalse();
 	}
+
+	[Test]
+	public void TheInitialStepIsNamedForTheFirstExpectation()
+	{
+		var journey = new JourneyDefinition(
+			new TestJourneyEnvironment(),
+			[new TestExpectation("MyTarget")],
+			[],
+			[],
+			[],
+			"j"
+		)
+			.Flatten()
+			.Single();
+
+		_ = journey.InitialName.Should().Be("TestExpectation MyTarget");
+	}
 }

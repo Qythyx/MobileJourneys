@@ -151,7 +151,7 @@ public static class SuiteRunner
 		// producing cryptic Appium errors mid-session.
 		DependencyChecker.Verify(config);
 
-		var manager = new ScreenshotManager(config.Storage);
+		var manager = new ScreenshotManager(config.Storage, options.RefreshBaselines);
 		var all =
 			(IReadOnlyList<TestCase>)
 				[
@@ -543,6 +543,11 @@ public static class SuiteRunner
 				+ (options.Filters.Count > 0 ? $", filtered by {string.Join(", ", options.Filters)}" : string.Empty)
 				+ (options.JourneyNames.Count > 0 ? $", named {string.Join(", ", options.JourneyNames)}" : string.Empty)
 				+ (options.Rerun ? ", only those that failed last time" : string.Empty)
+				+ (
+					options.RefreshBaselines
+						? ", replacing each matched baseline stored with other masks"
+						: string.Empty
+				)
 		);
 		log.Write($"the Appium server's log: {appiumLogPath}");
 		foreach (var deviceConfig in deviceConfigs)
@@ -1038,7 +1043,11 @@ public static class SuiteRunner
 				// Asked of a live session only, and only about a journey that failed: the dialog is
 				// the system's, it sits over whatever the app was showing, and an expectation waiting
 				// for an alert accepts it — so the journey reports a frozen device as a broken app.
-				var frozen = !result.Passed && !sessionDied && live.ClearNotRespondingDialog();
+				// One the journey cleared itself, while dismissing an alert, counts the same.
+				var frozen =
+					!result.Passed
+					&& !sessionDied
+					&& (live.ClearNotRespondingDialog() || live.HasClearedNotRespondingDialog);
 				if (!sessionDied && !frozen)
 				{
 					ReportAndRecord(result, expectedDuration);
@@ -1060,7 +1069,7 @@ public static class SuiteRunner
 					// healthy worker of the same device config may yet take it.
 					configRun.WaitingJourneys.Enqueue(testCase);
 					return Lose(
-						$"the app stopped responding on it during {NotRespondingRetries + 1} journeys, so its device "
+						$"the app or the system stopped responding on it during {NotRespondingRetries + 1} journeys, so its device "
 							+ "is not fit to run on — the machine is most likely driving more devices than it can."
 					);
 				}
@@ -1088,7 +1097,7 @@ public static class SuiteRunner
 				reporter.ReportWorkerRetrying(
 					worker.Config,
 					worker.Index,
-					frozen ? $"the app stopped responding under {testCase.Journey.Name}, so it runs again"
+					frozen ? $"the app or the system stopped responding under {testCase.Journey.Name}, so it runs again"
 						: diedWithAdbServer
 							? $"its session died under {testCase.Journey.Name} when the adb server was stopped, so it runs again on a new one"
 						: $"its session died under {testCase.Journey.Name}, so it runs again on a new one"
@@ -1153,6 +1162,7 @@ public static class SuiteRunner
 		// Returns the journey's outcome, or null once the reader has interrupted the run.
 		JourneyResult? RunJourney(TestDriver on, TestCase testCase)
 		{
+			on.HasClearedNotRespondingDialog = false;
 			try
 			{
 				return JourneyRunner.Run(on, worker.Index, testCase, manager, reporter, cancellationToken);

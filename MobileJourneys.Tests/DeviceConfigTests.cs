@@ -14,8 +14,6 @@ public sealed class DeviceConfigTests
 		CultureInfo.GetCultureInfo("en-US"),
 		"com.example.app",
 		"/path/to/app.app",
-		100,
-		210,
 		3 * 2,
 		0.005
 	);
@@ -29,8 +27,6 @@ public sealed class DeviceConfigTests
 		"com.example.app",
 		"/path/Signed.apk",
 		null,
-		200,
-		550,
 		3 * 10,
 		0.005
 	);
@@ -56,7 +52,7 @@ public sealed class DeviceConfigTests
 	public void AppLocaleWithoutARegionIsRejectedWhenConstructed() =>
 		_ = FluentActions
 			.Invoking(() =>
-				new IosDeviceConfig("26.2", "iPhone", true, CultureInfo.GetCultureInfo("ja"), "id", "/app", 1, 2, 3, 0)
+				new IosDeviceConfig("26.2", "iPhone", true, CultureInfo.GetCultureInfo("ja"), "id", "/app", 3, 0)
 			)
 			.Should()
 			.Throw<ArgumentException>()

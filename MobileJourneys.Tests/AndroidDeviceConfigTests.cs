@@ -5,7 +5,7 @@ using System.Xml.XPath;
 using AwesomeAssertions;
 using NUnit.Framework;
 using SixLabors.ImageSharp.PixelFormats;
-using Rectangle = SixLabors.ImageSharp.Rectangle;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys.Tests;
 
@@ -229,7 +229,7 @@ public sealed class AndroidDeviceConfigTests
 	[Test]
 	public void AppBoundsAreThoseOfTheAppsFirstWindow() =>
 		_ = AndroidDeviceConfig
-			.AppBounds(
+			.ParseAppBounds(
 				"""
 				<hierarchy rotation="0">
 				  <android.widget.FrameLayout package="com.android.systemui" bounds="[0,0][2076,136]" />
@@ -248,13 +248,38 @@ public sealed class AndroidDeviceConfigTests
 	public void AppBoundsOfAPageSourceWithoutTheAppsWindowThrow() =>
 		_ = FluentActions
 			.Invoking(() =>
-				AndroidDeviceConfig.AppBounds(
+				AndroidDeviceConfig.ParseAppBounds(
 					"""<hierarchy rotation="0"><android.widget.FrameLayout package="com.android.systemui" bounds="[0,0][2076,136]" /></hierarchy>""",
 					"beer.beerbox"
 				)
 			)
 			.Should()
 			.Throw<InvalidOperationException>();
+
+	[Test]
+	public void NotificationBannerIsTheNotificationRowSystemUiShows() =>
+		_ = AndroidDeviceConfig
+			.ParseNotificationBanner(
+				"""
+				<hierarchy rotation="0">
+				  <android.widget.FrameLayout package="com.android.systemui" resource-id="com.android.systemui:id/notification_panel" bounds="[42,0][1038,385]">
+				    <android.widget.FrameLayout package="com.android.systemui" resource-id="com.android.systemui:id/expandableNotificationRow" bounds="[42,153][1038,385]" />
+				  </android.widget.FrameLayout>
+				  <android.widget.FrameLayout package="beer.beerbox" bounds="[0,0][1080,2400]" />
+				</hierarchy>
+				"""
+			)
+			.Should()
+			.Be(new Rectangle(42, 153, 996, 232));
+
+	[Test]
+	public void NotificationBannerIsNullWhenSystemUiShowsNone() =>
+		_ = AndroidDeviceConfig
+			.ParseNotificationBanner(
+				"""<hierarchy rotation="0"><android.widget.FrameLayout package="beer.beerbox" bounds="[0,0][1080,2400]" /></hierarchy>"""
+			)
+			.Should()
+			.BeNull();
 
 	[Test]
 	public void ParseDisplayIdsTakesTheLargerDisplayForTheInnerScreen() =>
@@ -382,6 +407,24 @@ public sealed class AndroidDeviceConfigTests
 			.ParseMultiWindowPackages(SplitWindows)
 			.Should()
 			.BeEquivalentTo("com.android.settings", "beer.beerbox");
+
+	// The taskbar's window on an unfolded Pixel 9 Pro Fold starts 405 px above the bottom; the bar's inset is 78 px.
+	private const string UnfoldedWindowInsets = """
+		    InsetsSourceControl: {2ac10001 mType=navigationBars initiallyVisible mSurfacePosition=Point(0, 1747) mInsetsHint=Insets{left=0, top=0, right=0, bottom=78}}
+		        InsetsSource id=760b0000 type=statusBars frame=[0,0][2076,136] visible=true flags= sideHint=TOP boundingRects=null
+		        InsetsSource id=2ac10001 type=navigationBars frame=[0,2074][2076,2152] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null
+		""";
+
+	[Test]
+	public void ParseNavigationBarHeightReadsTheBandTheBarTakesFromTheScreen() =>
+		_ = AndroidDeviceConfig.ParseNavigationBarHeight(UnfoldedWindowInsets).Should().Be(78);
+
+	[Test]
+	public void ParseNavigationBarHeightFailsWithoutTheBarsInset() =>
+		_ = FluentActions
+			.Invoking(() => AndroidDeviceConfig.ParseNavigationBarHeight(SplitWindows))
+			.Should()
+			.Throw<InvalidOperationException>();
 
 	[Test]
 	public void KillEndsAProcess()

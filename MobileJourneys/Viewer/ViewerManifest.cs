@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
+using System.Text;
 using System.Text.Json;
+using SixLabors.ImageSharp;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys.Viewer;
 
@@ -215,10 +218,10 @@ internal static class ViewerManifest
 
 				try
 				{
-					var info = SixLabors.ImageSharp.Image.Identify(bytes);
+					var info = Image.Identify(bytes);
 					return new(info.Width, info.Height, ImageHelpers.GetMaskMetadata(info.Metadata));
 				}
-				catch (SixLabors.ImageSharp.ImageFormatException)
+				catch (ImageFormatException)
 				{
 					return null;
 				}
@@ -237,10 +240,7 @@ internal static class ViewerManifest
 		DeviceConfig config,
 		string container,
 		string fileName
-	) =>
-		storage.ReadFile(config, container, fileName) is { } bytes
-			? System.Text.Encoding.UTF8.GetString(bytes)
-			: string.Empty;
+	) => storage.ReadFile(config, container, fileName) is { } bytes ? Encoding.UTF8.GetString(bytes) : string.Empty;
 
 	/// <summary>
 	/// Reads the full failure text embedded in a FAIL screenshot's PNG metadata. Returns empty for
@@ -266,10 +266,10 @@ internal static class ViewerManifest
 
 		try
 		{
-			using var image = SixLabors.ImageSharp.Image.Load(bytes);
+			using var image = Image.Load(bytes);
 			return ImageHelpers.GetFailureDetails(image);
 		}
-		catch (SixLabors.ImageSharp.ImageFormatException)
+		catch (ImageFormatException)
 		{
 			return string.Empty;
 		}
@@ -279,5 +279,5 @@ internal static class ViewerManifest
 	/// <param name="Width">The image's width in pixels.</param>
 	/// <param name="Height">The image's height in pixels.</param>
 	/// <param name="Masks">The mask regions stored in the image's PNG metadata.</param>
-	private sealed record StoredImage(int Width, int Height, System.Drawing.Rectangle[] Masks);
+	private sealed record StoredImage(int Width, int Height, Rectangle[] Masks);
 }

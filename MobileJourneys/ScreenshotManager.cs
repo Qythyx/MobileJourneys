@@ -12,7 +12,11 @@ namespace MobileJourneys;
 /// stability checks) live in <see cref="ImageHelpers"/>.
 /// </summary>
 /// <param name="storage">Where baselines and failure artifacts are read/written.</param>
-public sealed class ScreenshotManager(ScreenshotStorage storage)
+/// <param name="refreshesMatchedBaselines">
+/// Whether a screenshot that matches a baseline stored with other masks, and has stopped changing, replaces it,
+/// leaving the baseline with only the masks used now.
+/// </param>
+public sealed class ScreenshotManager(ScreenshotStorage storage, bool refreshesMatchedBaselines)
 {
 	/// <summary>
 	/// Suffix for the zero-byte FAIL marker written when the actual screenshot's dimensions differ
@@ -20,6 +24,14 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 	/// names the reason in the filename.
 	/// </summary>
 	private const string SizeMismatchFailSuffix = "different size";
+
+	/// <summary>
+	/// Decides whether a screenshot that matches a baseline, and has stopped changing, replaces it.
+	/// </summary>
+	/// <param name="storedMasks">The masks stored with the baseline.</param>
+	/// <param name="maskRegions">The masks used now, in the screenshot's pixel coordinates.</param>
+	internal bool ReplacesMatchedBaseline(Rectangle[] storedMasks, Rectangle[] maskRegions) =>
+		refreshesMatchedBaselines && !storedMasks.SequenceEqual(maskRegions);
 
 	/// <summary>
 	/// Persists an already-captured FAIL screenshot via <see cref="ScreenshotStorage.WriteFailScreenshot"/>.
@@ -66,15 +78,22 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 	/// Mask regions are in the image's pixel coordinates. The <c>.new</c> artifact carries them in
 	/// its metadata, so a capture the viewer promotes to baseline keeps them; on later comparisons
 	/// they are unioned with the live regions so content that shifts size between runs stays
-	/// masked in both images.
+	/// masked in both images. A matching image that has stopped changing replaces the baseline when
+	/// <see cref="ReplacesMatchedBaseline"/> says so, which is how a mask that has shrunk reaches the
+	/// baseline.
 	/// </summary>
 	/// <param name="actual">The screenshot image at full device resolution.</param>
 	/// <param name="testStep">Identifies the step whose baseline the image is compared against.</param>
 	/// <param name="maskRegions">Regions to exclude from comparison, in the image's pixel coordinates.</param>
+	/// <param name="isStill">
+	/// Whether the image equals the capture taken before it. Only a still image may replace a baseline, because the
+	/// baseline's stored masks can hide a part of the screen that is still changing.
+	/// </param>
 	public ScreenshotComparisonResult CompareWithBaselineAndDispose(
 		Image<Rgb24> actual,
 		TestStep testStep,
-		Rectangle[] maskRegions
+		Rectangle[] maskRegions,
+		bool isStill
 	)
 	{
 		using (actual)
@@ -97,7 +116,8 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 				return new(ScreenshotOutcome.Differed, 100, storage.GetReportPath(testStep));
 			}
 
-			var effectiveMasks = EffectiveMasks(baseline, maskRegions);
+			var storedMasks = ImageHelpers.GetMaskMetadata(baseline.Metadata);
+			var effectiveMasks = EffectiveMasks(storedMasks, maskRegions);
 			var diff = CalcDiff(actual, baseline, testStep, effectiveMasks);
 
 			var passed = diff.PixelErrorPercentage <= testStep.Config.MaxDiffPixelPercentage;
@@ -117,6 +137,10 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 					diff.PixelErrorCount,
 					ToPngBytes((Image<Rgb24>)diffImage)
 				);
+			}
+			else if (isStill && ReplacesMatchedBaseline(storedMasks, maskRegions))
+			{
+				storage.WriteBaseline(testStep, ToPngBytes(actual));
 			}
 
 			return passed
@@ -139,13 +163,10 @@ public sealed class ScreenshotManager(ScreenshotStorage storage)
 	/// The live mask regions unioned with the baseline's own (stored when it was written), so content
 	/// that differs in size between the two images stays masked in both.
 	/// </summary>
-	/// <param name="baseline">The baseline image carrying the stored mask metadata.</param>
+	/// <param name="storedMasks">The masks stored with the baseline.</param>
 	/// <param name="maskRegions">The regions measured from the actual image.</param>
-	internal static Rectangle[] EffectiveMasks(Image baseline, Rectangle[] maskRegions)
-	{
-		var baselineMasks = ImageHelpers.GetMaskMetadata(baseline.Metadata);
-		return baselineMasks.Length > 0 ? [.. maskRegions, .. baselineMasks] : maskRegions;
-	}
+	internal static Rectangle[] EffectiveMasks(Rectangle[] storedMasks, Rectangle[] maskRegions) =>
+		storedMasks.Length > 0 ? [.. maskRegions, .. storedMasks] : maskRegions;
 
 	/// <summary>Pixel-diffs an image against a baseline, excluding the given regions.</summary>
 	/// <param name="actual">The screenshot image at full device resolution.</param>

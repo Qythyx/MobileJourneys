@@ -34,6 +34,8 @@ public enum RunMode
 /// <param name="JourneyNames">Journey names, matched whole and case-insensitively; a journey need only be one
 /// of them. Empty means every journey.</param>
 /// <param name="Rerun">Whether to restrict the run to journeys with failure artifacts on disk.</param>
+/// <param name="RefreshBaselines">Whether a screenshot that matches a baseline stored with other masks, and has
+/// stopped changing, replaces it, so the baseline keeps only the masks used now.</param>
 /// <param name="ReportTo">URL to POST run events to, or <c>null</c> to report to the console instead.</param>
 /// <param name="Error">The parse error to report, or <c>null</c> when the command line was valid.</param>
 public sealed record RunOptions(
@@ -41,6 +43,7 @@ public sealed record RunOptions(
 	IReadOnlyList<string> Filters,
 	IReadOnlyList<string> JourneyNames,
 	bool Rerun,
+	bool RefreshBaselines,
 	string? ReportTo,
 	string? Error
 )
@@ -48,7 +51,7 @@ public sealed record RunOptions(
 	/// <summary>Options that do the given thing with nothing narrowed and every setting at its default.</summary>
 	/// <param name="mode">What to do.</param>
 	public RunOptions(RunMode mode)
-		: this(mode, [], [], false, null, null) { }
+		: this(mode, [], [], false, false, null, null) { }
 
 	/// <summary>Parses the runner's arguments, never throwing — a bad command line becomes <see cref="Error"/>.</summary>
 	/// <param name="args">The arguments as passed to <c>Main</c>.</param>
@@ -59,6 +62,7 @@ public sealed record RunOptions(
 		var journeyNames = new List<string>();
 		RunMode? mode = null;
 		var rerun = false;
+		var refreshBaselines = false;
 		string? reportTo = null;
 
 		// An editor that substitutes an unset filter into an argument array leaves a blank element
@@ -90,6 +94,10 @@ public sealed record RunOptions(
 
 				case "--rerun":
 					rerun = true;
+					break;
+
+				case "--refresh-baselines":
+					refreshBaselines = true;
 					break;
 
 				case "--report-to":
@@ -131,7 +139,7 @@ public sealed record RunOptions(
 				: Invalid("Add --run to run journeys, or pass no arguments at all to choose from a menu.");
 		}
 
-		return new RunOptions(mode.Value, filters, journeyNames, rerun, reportTo, null);
+		return new RunOptions(mode.Value, filters, journeyNames, rerun, refreshBaselines, reportTo, null);
 
 		static RunOptions Invalid(string error) => new(RunMode.Help) { Error = error };
 
@@ -166,6 +174,10 @@ public sealed record RunOptions(
 			  --filter <text>...    Case-insensitive substring match against '{DeviceConfig}.{JourneyName}'.
 			                        Repeatable; every filter must match.
 			  --rerun               Restrict the run to journeys with failure artifacts on disk.
+			  --refresh-baselines   Replace a baseline with the screenshot that matches it when the
+			                        baseline was stored with other masks than those used now and
+			                        the screen has stopped changing. A screenshot that differs is
+			                        left for review as usual.
 			  --report-to <url>     POST run events to this URL instead of writing progress to the
 			                        console. Set by the review server when it launches a rerun.
 			  --list-extraneous     List screenshots no journey references, then exit.

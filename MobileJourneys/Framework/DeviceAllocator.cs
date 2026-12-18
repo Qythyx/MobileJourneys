@@ -182,7 +182,7 @@ internal sealed class DeviceAllocator(
 
 					TimeSpan DurationOf(TestCase testCase) => durationHistory.GetExpectedDuration(testCase) ?? fallback;
 
-					// A device config with no start measured yet counts its starting devices as ready now.
+					// While no start of the device config has been measured, a starting device is assumed free at once.
 					TimeSpan FreeIn(WorkerState state) =>
 						state.ReadyAt is null ? Remaining(slowestStart, state.StartedAt)
 						: state.Journey is { } held ? Remaining(DurationOf(held.TestCase), held.TakenAt)

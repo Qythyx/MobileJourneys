@@ -355,10 +355,11 @@ public abstract record DeviceConfig(
 	internal abstract By GetAlertButtonLocator(string buttonLabel);
 
 	/// <summary>
-	/// Clears the system's "the app is not responding" dialog, if one is showing. The dialog is the
-	/// system's verdict on a frozen app rather than a screen the app drew, and it answers to the
-	/// alert endpoint like any other, so a journey that meets one reports the state of the device it
-	/// ran on. Does nothing on a platform whose system raises no such dialog.
+	/// Clears the system's "not responding" dialog, if one is showing. The dialog is the system's
+	/// verdict on a process that stopped responding, whether the app's or the system's own, rather
+	/// than a screen the app drew, and it answers to the alert endpoint like any other, so a journey
+	/// that meets one reports the state of the device it ran on. Does nothing on a platform whose
+	/// system raises no such dialog.
 	/// </summary>
 	/// <param name="driver">The session to look for the dialog in.</param>
 	/// <returns>Whether one was showing.</returns>
@@ -394,25 +395,33 @@ public abstract record DeviceConfig(
 		bool includesSystemUi
 	);
 
-	internal abstract int GetStatusBarHeight(AppiumDriver driver);
+	/// <summary>Finds the part of the window that <see cref="CaptureScreen"/> captures.</summary>
+	/// <param name="driver">The session on the device.</param>
+	/// <param name="screen">The screen the app is on.</param>
+	/// <returns>The captured area, in the window's coordinates.</returns>
+	internal virtual Rectangle GetCapturedArea(AppiumDriver driver, FoldableScreen screen) =>
+		new(System.Drawing.Point.Empty, driver.Manage().Window.Size);
 
-	internal abstract int GetHomeIndicatorHeight(AppiumDriver driver);
+	/// <summary>Measures the height of the band left out of comparisons at the top for the status bar; 0 for no band.</summary>
+	/// <param name="driver">The session on the device.</param>
+	internal abstract int GetStatusBarMaskHeight(AppiumDriver driver);
 
 	/// <summary>
-	/// Where a notification banner's top edge sits on this device, in screenshot pixels.
+	/// Measures the height of the band left out of comparisons at the bottom for the home indicator or navigation bar.
 	/// </summary>
-	public abstract int NotificationBannerTop { get; init; }
+	/// <param name="deviceId">The device's ID.</param>
+	internal abstract int GetHomeIndicatorMaskHeight(string deviceId);
 
-	/// <summary>
-	/// Where a notification banner's bottom edge sits on this device, in screenshot pixels. A step
-	/// comparing only the banner masks everything below this line.
-	/// </summary>
-	public abstract int NotificationBannerBottom { get; init; }
+	/// <summary>Finds the notification banner the system is showing, as the system itself reports it.</summary>
+	/// <param name="driver">The session on the device.</param>
+	/// <returns>The banner, in the window's coordinates, or <c>null</c> when none is showing.</returns>
+	internal abstract Rectangle? FindNotificationBanner(AppiumDriver driver);
 
 	/// <summary>Lists the parts of a notification banner left out when a capture showing it is compared.</summary>
+	/// <param name="banner">The banner, in screenshot pixels.</param>
 	/// <param name="screenScale">Screenshot pixels per viewport unit.</param>
 	/// <returns>The regions, in screenshot pixels.</returns>
-	internal virtual Rectangle[] GetNotificationBannerMasks(double screenScale) => [];
+	internal virtual Rectangle[] GetNotificationBannerMasks(Rectangle banner, double screenScale) => [];
 
 	#endregion Screenshots / system UI
 

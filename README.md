@@ -93,7 +93,7 @@ step 5 gets `config` and `deviceId`. An app with no backend leaves out `IJourney
 ### 3. Define the device configs
 
 Each `DeviceConfig` is a **device config**: one kind of device (its model, theme and language) that
-every journey for its kind of phone runs on.
+the journeys run on.
 
 ```csharp
 public static class MyAppDeviceConfigs
@@ -109,8 +109,6 @@ public static class MyAppDeviceConfigs
             AppLocale: CultureInfo.GetCultureInfo("en-US"),
             AppIdentifier: AppId,
             AppBinaryPath: Path.Combine(TestAssembly.RepoRoot, "src/MyApp.app"),
-            NotificationBannerTop: 176,
-            NotificationBannerBottom: 412,
             ColorTolerance: 9,
             MaxDiffPixelPercentage: 0),
         new AndroidDeviceConfig(
@@ -122,8 +120,6 @@ public static class MyAppDeviceConfigs
             AppIdentifier: AppId,
             AppBinaryPath: Path.Combine(TestAssembly.RepoRoot, "src/MyApp-Signed.apk"),
             MainActivity: null,
-            NotificationBannerTop: 153,
-            NotificationBannerBottom: 385,
             ColorTolerance: 180,
             MaxDiffPixelPercentage: 0.005),
     ];
@@ -131,9 +127,9 @@ public static class MyAppDeviceConfigs
 ```
 
 - `Name` names the device config and its screenshot folder. On iOS it is also the simulator's name,
-  and a device config's further devices run on new simulators of the same model and iOS version,
-  named `<Name> · worker <N>`, which the runner creates and keeps; on Android, `AvdName` names the
-  AVD.
+  and when the device limit, below, gives a device config more than one device, the others run on
+  new simulators of the same model and iOS version, named `<Name> · worker <N>`, which the runner
+  creates and keeps; on Android, `AvdName` names the AVD.
 - `AppBinaryPath` points at the app, built before a run. A MAUI APK must embed its assemblies
   (`-p:EmbedAssembliesIntoApk=true`).
 - `MainActivity` is the activity the Appium session opens on; `null` means
@@ -145,16 +141,18 @@ public static class MyAppDeviceConfigs
 - A step passes when no more than `MaxDiffPixelPercentage` percent of its pixels differ from the
   baseline by more than `ColorTolerance`, the sum of the red, green and blue differences. Android
   renders less consistently, so it usually needs a larger tolerance.
-- `NotificationBannerTop` and `NotificationBannerBottom` are the rows `WaitForNotification` watches
-  for a banner; the action that triggers the notification calls `driver.CaptureEmptyBannerRegion()`
-  first, after backgrounding the app. A step that compares only the banner masks everything below it
-  with the mask ID `TestDriver.AutomationIdBelowNotification`.
+- A notification banner needs no configuration: `WaitForNotification` asks the system where the
+  banner is and then waits for it to finish sliding in. A step that compares only the banner masks
+  everything below it with the mask ID `TestDriver.AutomationIdBelowNotification`.
 - `MasksNotificationBannerAppIcon` on an iOS device config leaves the app icon out of every
   comparison of a banner capture, while its text and layout are still compared:
   `new IosDeviceConfig(...) { MasksNotificationBannerAppIcon = true }`. Set it for an app that
   switches its icon, since iOS can go on drawing the previous icon in banners for some time after a
   switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
   the small icon the app picks.
+- Each iOS session fixes what the simulator's status bar shows (its time, battery and signal) with
+  `xcrun simctl status_bar override`, so the status bar is compared rather than masked. The override
+  stays on the simulator after the run.
 - `WaitBudget` is how long each wait for the app may take.
 - `IsFoldable` marks a phone that folds, whose devices run journeys of their own; see
   [Foldables](#foldables).
@@ -168,7 +166,7 @@ the device won't start or can't host the app, or its session or the app keeps fa
 retries the runner makes. Its device config can then get one fresh device in its place; after a
 second loss it gets no more, and its remaining journeys go to its other devices, or are reported
 skipped if it has none. Each device is driven by a worker, numbered within its device config; the
-run prints a lost device as `LOST` with its worker's number, and the fresh device that replaces it
+run shows a lost device as lost with its worker's number, and the fresh device that replaces it
 takes that number.
 
 ### 4. Write journeys
@@ -295,6 +293,11 @@ dotnet run --project test/MyApp.UITests -- --run --journey Login --filter "iPhon
 # Only the journeys that failed last time
 dotnet run --project test/MyApp.UITests -- --run --rerun
 
+# Replace each baseline stored with other masks than the step uses now with the screenshot that
+# matches it, once the screen has stopped changing, so a mask that has shrunk reaches the baseline;
+# the new baseline shows in git as a changed file, and a screenshot that differs is left for review
+dotnet run --project test/MyApp.UITests -- --run --refresh-baselines
+
 # List or delete screenshots no journey uses any more (listing exits with 1 if it finds any)
 dotnet run --project test/MyApp.UITests -- --list-extraneous
 dotnet run --project test/MyApp.UITests -- --delete-extraneous
@@ -316,17 +319,20 @@ down or lost. A device config with journeys waiting and no device gets one first
 further device goes to the device config expected to finish last, and only when the runner expects
 that device to let the device config finish sooner. It judges this from each journey's recent
 passing times, meaning how long the journey took when it passed, not counting its device's start,
-and from the slowest start a device of that device config has had so far in this run.
+and from the slowest start a device of that device config has had so far in this run. A journey with
+no recorded passing time counts as the average of its device config's recorded ones, or of the run's
+when its device config has none.
 
 Start times are measured afresh in each run, so until a device config's first device is ready, a
-further device counts as ready at once, and the first decisions of a run weigh only how the
-journeys' times divide between the devices. Another device doesn't help a device config whose finish
-is set by one long journey, and when the device config expected to finish last isn't helped, no
-other device config gets a further device either. A place can therefore stay free, even while
-journeys wait, until the next device is shut down, when the runner decides again. A device is shut
-down once no journey is left for it, which frees its place. When none of the run's journeys has a
-recorded passing time, from an earlier run or this one, a device config gets further devices while
-it has more journeys waiting than devices.
+further device is assumed to take no time to start, and the first decisions of a run weigh only how
+the journeys' times divide between the devices. Another device doesn't help a device config whose
+finish is set by one long journey, and when the device config expected to finish last isn't helped,
+no other device config gets a further device either. One of the devices the limit allows can
+therefore go unused, even while journeys wait, until the next device is shut down, when the runner
+decides again: a device that can't bring the finish sooner only costs its start and loads the
+machine. A device is shut down once no journey is left for it, which lets another start. When none
+of the run's journeys has a recorded passing time, from an earlier run or this one, a device config
+gets further devices while it has more journeys waiting than devices.
 
 The recent passing times of each journey on each device config are kept between runs in
 `~/Library/Application Support/MobileJourneys/<display name>/journey-durations.json`, where
@@ -351,7 +357,10 @@ Baselines are stored under
 `<test project>/Screenshots/<device config name>/<journey or branch path>/<NN> <step>.png`.
 
 A step with no baseline fails and keeps its screenshot as `.new` until you accept it in the viewer.
-A failing step leaves these files beside its baseline, and the next passing run deletes them:
+A baseline keeps the masks it was captured with, and every comparison leaves those out as well as
+the step's current ones, so an area no longer masked stays left out until the baseline is replaced,
+as `--refresh-baselines` does. A failing step leaves these files beside its baseline, and the next
+passing run deletes them:
 
 | File                                           | What it is                                           |
 | ---------------------------------------------- | ---------------------------------------------------- |
@@ -374,7 +383,8 @@ Run with `--review` to serve the viewer locally, where you can also act on what 
 - Accept a new screenshot as the baseline, or discard it, or accept every one for a device config at
   once.
 - Delete the files no journey uses.
-- Rerun a journey for one device config, for every device config or for those where it failed.
+- Rerun a journey, or every journey whose name matches a search, for one device config, for every
+  device config or for those where it failed.
 
 Press `?` in the page for its keyboard shortcuts.
 

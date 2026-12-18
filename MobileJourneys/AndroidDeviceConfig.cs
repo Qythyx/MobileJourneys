@@ -13,6 +13,7 @@ using OpenQA.Selenium.Interactions;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using Rectangle = System.Drawing.Rectangle;
 
 namespace MobileJourneys;
 
@@ -34,8 +35,6 @@ namespace MobileJourneys;
 /// The activity the Appium session opens on. Optional. Defaults to <c>$"{AppIdentifier}.MainActivity"</c>. A journey
 /// starts the app through its launcher entry instead, as a tap on its home-screen icon does.
 /// </param>
-/// <param name="NotificationBannerTop">Where a notification banner's top edge sits on this device, in screenshot pixels.</param>
-/// <param name="NotificationBannerBottom">Where a notification banner's bottom edge sits on this device, in screenshot pixels.</param>
 /// <param name="ColorTolerance">Permitted per-pixel color delta (sum of R, G, B deltas) when comparing against baselines.</param>
 /// <param name="MaxDiffPixelPercentage">Percentage of pixels permitted to exceed <paramref name="ColorTolerance"/> before the step fails.</param>
 public sealed partial record AndroidDeviceConfig(
@@ -47,8 +46,6 @@ public sealed partial record AndroidDeviceConfig(
 	string AppIdentifier,
 	string AppBinaryPath,
 	string? MainActivity,
-	int NotificationBannerTop,
-	int NotificationBannerBottom,
 	int ColorTolerance,
 	double MaxDiffPixelPercentage
 ) : DeviceConfig(PlatformVersion, Name, IsLightTheme, AppLocale, AppIdentifier, AppBinaryPath)
@@ -320,8 +317,9 @@ public sealed partial record AndroidDeviceConfig(
 	/// <remarks>
 	/// The dialog is recognised by the platform's own ids for its buttons, which hold whatever
 	/// language the device is set to and whichever of the buttons this Android version offers.
-	/// Closing the app is the answer rather than waiting: the journey is run again on a fresh launch
-	/// either way, and an app left frozen raises the dialog again over the run that follows.
+	/// Closing the app is the answer rather than waiting: a journey that fails after the dialog is run
+	/// again on a fresh launch, one that carries on to pass showed what it was meant to despite it, and
+	/// an app left frozen raises the dialog again over the run that follows.
 	/// </remarks>
 	internal override bool ClearNotRespondingDialog(AppiumDriver driver)
 	{
@@ -418,8 +416,12 @@ public sealed partial record AndroidDeviceConfig(
 		{
 			try
 			{
-				var appBounds = AppBounds(driver.PageSource, AppIdentifier);
-				capture.Mutate(x => x.Crop(appBounds));
+				var appBounds = GetCapturedArea(driver, screen);
+				capture.Mutate(x =>
+					x.Crop(
+						new SixLabors.ImageSharp.Rectangle(appBounds.X, appBounds.Y, appBounds.Width, appBounds.Height)
+					)
+				);
 			}
 			catch
 			{
@@ -430,6 +432,13 @@ public sealed partial record AndroidDeviceConfig(
 
 		return capture;
 	}
+
+	/// <inheritdoc/>
+	/// <remarks>On the split screen it is the app's window, since the window Appium reports is the whole display.</remarks>
+	internal override Rectangle GetCapturedArea(AppiumDriver driver, FoldableScreen screen) =>
+		screen is FoldableScreen.Split
+			? ParseAppBounds(driver.PageSource, AppIdentifier)
+			: base.GetCapturedArea(driver, screen);
 
 	/// <summary>Captures the screen in use through <c>adb</c>, with any system UI drawn over the app.</summary>
 	/// <param name="deviceId">The emulator.</param>
@@ -534,7 +543,7 @@ public sealed partial record AndroidDeviceConfig(
 	/// <param name="appId">The app's package name.</param>
 	/// <returns>The app's window, in screen pixels.</returns>
 	/// <exception cref="InvalidOperationException">Thrown when the root has no node of the app's with bounds.</exception>
-	internal static Rectangle AppBounds(string pageSource, string appId)
+	internal static Rectangle ParseAppBounds(string pageSource, string appId)
 	{
 		var bounds = XDocument
 			.Parse(pageSource)
@@ -542,12 +551,42 @@ public sealed partial record AndroidDeviceConfig(
 			.FirstOrDefault(node => node.Attribute("package")?.Value == appId)
 			?.Attribute("bounds")
 			?.Value;
+		return ParseNodeBounds(bounds)
+			?? throw new InvalidOperationException(
+				$"The page source has no window of {appId} with bounds to read the app's window from: '{bounds}'."
+			);
+	}
+
+	/// <inheritdoc/>
+	internal override Rectangle? FindNotificationBanner(AppiumDriver driver) =>
+		ParseNotificationBanner(driver.PageSource);
+
+	/// <summary>
+	/// Reads the bounds of the notification System UI shows at the top of the screen out of a page source.
+	/// </summary>
+	/// <param name="pageSource">The session's page source, which lists System UI's windows beside the app's.</param>
+	/// <returns>The notification, in screen pixels, or <c>null</c> when none is showing.</returns>
+	internal static Rectangle? ParseNotificationBanner(string pageSource) =>
+		ParseNodeBounds(
+			XDocument
+				.Parse(pageSource)
+				.Descendants()
+				.FirstOrDefault(node =>
+					node.Attribute("resource-id")?.Value == "com.android.systemui:id/expandableNotificationRow"
+				)
+				?.Attribute("bounds")
+				?.Value
+		);
+
+	/// <summary>Reads a page-source node's <c>bounds</c> attribute, such as <c>[0,0][1026,2152]</c>.</summary>
+	/// <param name="bounds">The attribute's value, or <c>null</c> when the node or the attribute is missing.</param>
+	/// <returns>The bounds, or <c>null</c> when there are none to read.</returns>
+	private static Rectangle? ParseNodeBounds(string? bounds)
+	{
 		var match = NodeBounds().Match(bounds ?? string.Empty);
 		if (!match.Success)
 		{
-			throw new InvalidOperationException(
-				$"The page source has no window of {appId} with bounds to read the app's window from: '{bounds}'."
-			);
+			return null;
 		}
 
 		var left = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
@@ -614,11 +653,25 @@ public sealed partial record AndroidDeviceConfig(
 	/// </summary>
 	private const int ScreenCaptureTimeoutSeconds = 15;
 
-	internal override int GetStatusBarHeight(AppiumDriver driver) =>
+	internal override int GetStatusBarMaskHeight(AppiumDriver driver) =>
 		driver.GetDict("mobile: getSystemBars").GetDict("statusBar").GetInt("height");
 
-	internal override int GetHomeIndicatorHeight(AppiumDriver driver) =>
-		driver.GetDict("mobile: getSystemBars").GetDict("navigationBar").GetInt("height");
+	// Appium reports the navigation bar as the window that draws it, which on a large screen is the taskbar's
+	// window, far taller than the band the bar takes from the app. The band is the bar's inset.
+	internal override int GetHomeIndicatorMaskHeight(string deviceId) =>
+		ParseNavigationBarHeight(RunAdb(deviceId, "shell", "dumpsys", "window")?.Output ?? string.Empty);
+
+	/// <summary>
+	/// Reads how tall a band the navigation bar takes from the bottom of the screen in use, out of <c>dumpsys window</c>
+	/// output.
+	/// </summary>
+	/// <param name="windowDump">Standard output of <c>dumpsys window</c>.</param>
+	/// <returns>The band's height in pixels.</returns>
+	internal static int ParseNavigationBarHeight(string windowDump) =>
+		NavigationBarFrame().Match(windowDump) is { Success: true } frame
+			? int.Parse(frame.Groups[2].Value, CultureInfo.InvariantCulture)
+				- int.Parse(frame.Groups[1].Value, CultureInfo.InvariantCulture)
+			: throw new InvalidOperationException("The navigation bar's inset could not be read from dumpsys window.");
 
 	internal override void SetSystemTheme(string deviceId, bool isLightTheme) =>
 		ProcessRunner.Run(AdbPath, ["-s", deviceId, "shell", "cmd", "uimode", "night", isLightTheme ? "no" : "yes"]);
@@ -1527,6 +1580,9 @@ public sealed partial record AndroidDeviceConfig(
 
 	[GeneratedRegex(@"DisplayCutout\{insets=Rect\(\d+, (\d+) - ")]
 	private static partial Regex CutoutTop();
+
+	[GeneratedRegex(@"InsetsSource id=\w+ type=navigationBars frame=\[\d+,(\d+)\]\[\d+,(\d+)\]")]
+	private static partial Regex NavigationBarFrame();
 
 	/// <summary>
 	/// adb keeps a device it dropped to "offline" there until the host kicks the transport, so

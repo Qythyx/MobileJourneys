@@ -15,8 +15,6 @@ internal static class TestDeviceConfigs
 		"com.example.app",
 		"/path/app.apk",
 		null,
-		200,
-		550,
 		3 * 10,
 		0.005
 	);
@@ -29,8 +27,6 @@ internal static class TestDeviceConfigs
 		CultureInfo.GetCultureInfo("en-US"),
 		"com.example.app",
 		"/path/app.app",
-		100,
-		210,
 		3 * 2,
 		0.005
 	);

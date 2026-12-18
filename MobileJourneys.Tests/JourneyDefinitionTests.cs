@@ -139,13 +139,6 @@ public sealed class JourneyDefinitionTests
 	}
 
 	[Test]
-	public void JourneyDefinitionInitialNameDerivesFromFirstExpectationLabel()
-	{
-		var definition = new JourneyDefinition(Env, [new TestExpectation("MyTarget")], [], [], [], "j");
-		_ = definition.Flatten().Single().InitialName.Should().Be("TestExpectation MyTarget");
-	}
-
-	[Test]
 	public void JourneyDefinitionPreservesInitialMaskElements()
 	{
 		string[] masks = ["Spinner", "Clock"];
