@@ -825,7 +825,7 @@ public sealed partial record AndroidDeviceConfig(
 	)
 	{
 		var deadline = DateTime.UtcNow + timeout;
-		var port = ReserveConsolePort();
+		var port = ConsolePorts.Reserve();
 		StartedInstance? started = null;
 		try
 		{
@@ -860,7 +860,7 @@ public sealed partial record AndroidDeviceConfig(
 			}
 			else
 			{
-				ReleaseConsolePort(port);
+				ConsolePorts.Release(port);
 			}
 
 			throw;
@@ -894,7 +894,7 @@ public sealed partial record AndroidDeviceConfig(
 			log.Write(this, $"{deviceId} was left running");
 		}
 
-		ReleaseConsolePort(consolePort);
+		ConsolePorts.Release(consolePort);
 	}
 
 	private static readonly TimeSpan DeviceStopTimeout = TimeSpan.FromSeconds(30);
@@ -1114,51 +1114,56 @@ public sealed partial record AndroidDeviceConfig(
 		// CPUs share the few efficiency cores, and the app then takes longer to start than a journey waits.
 		["-avd", AvdName, NoWindowFlag, ReadOnlyFlag, "-port", consolePort];
 
+	private static readonly ConsolePortPool ConsolePorts = new(ListListeningConsolePorts);
+
 	/// <summary>
-	/// Picks a console port for a new instance that no running emulator and no other instance this process is
-	/// starting holds, and keeps it from being picked again until <see cref="ReleaseConsolePort"/>, so that workers
-	/// starting emulators at once on different threads get different ports, and a restart keeps its port.
+	/// Hands out emulator console ports that no process on this machine listens on and no other instance this
+	/// process is starting holds, so that workers starting emulators at once on different threads get different
+	/// ports, and a restart keeps its port.
 	/// </summary>
-	/// <returns>The console port, which names the instance's serial.</returns>
-	/// <exception cref="InvalidOperationException">Every console port is in use.</exception>
-	internal static string ReserveConsolePort()
+	/// <param name="listListeningPorts">Lists the ports from <see cref="FirstPort"/> to <see cref="LastPort"/> that a process listens on.</param>
+	internal sealed class ConsolePortPool(Func<IReadOnlySet<int>> listListeningPorts)
 	{
-		lock (ReservedConsolePortsLock)
+		/// <summary>The first of the console ports adb looks for emulators on: the even ports from this one to <see cref="LastPort"/>.</summary>
+		internal const int FirstPort = 5554;
+
+		internal const int LastPort = 5584;
+
+		private readonly HashSet<int> reserved = [];
+
+		private readonly Lock gate = new();
+
+		/// <summary>Picks a free console port, and keeps it from being picked again until <see cref="Release"/>.</summary>
+		/// <returns>The console port, which names the instance's serial.</returns>
+		/// <exception cref="InvalidOperationException">Every console port is in use, or the listening ports could not be listed.</exception>
+		internal string Reserve()
 		{
-			for (var port = FirstConsolePort; port <= LastConsolePort; port += 2)
+			lock (gate)
 			{
-				var consolePort = port.ToString(CultureInfo.InvariantCulture);
-				if (!ReservedConsolePorts.Contains(port) && ListPortListeners(consolePort) is { Count: 0 })
+				var listening = listListeningPorts();
+				for (var port = FirstPort; port <= LastPort; port += 2)
 				{
-					_ = ReservedConsolePorts.Add(port);
-					return consolePort;
+					if (!reserved.Contains(port) && !listening.Contains(port))
+					{
+						_ = reserved.Add(port);
+						return port.ToString(CultureInfo.InvariantCulture);
+					}
 				}
 			}
+
+			throw new InvalidOperationException($"every emulator console port from {FirstPort} to {LastPort} is in use");
 		}
 
-		throw new InvalidOperationException(
-			$"every emulator console port from {FirstConsolePort} to {LastConsolePort} is in use"
-		);
-	}
-
-	/// <summary>Lets a console port be picked again once its device has stopped or failed to start.</summary>
-	/// <param name="consolePort">The console port <see cref="ReserveConsolePort"/> returned.</param>
-	internal static void ReleaseConsolePort(string consolePort)
-	{
-		lock (ReservedConsolePortsLock)
+		/// <summary>Lets a console port be picked again once its device has stopped or failed to start.</summary>
+		/// <param name="consolePort">The console port <see cref="Reserve"/> returned.</param>
+		internal void Release(string consolePort)
 		{
-			_ = ReservedConsolePorts.Remove(int.Parse(consolePort, CultureInfo.InvariantCulture));
+			lock (gate)
+			{
+				_ = reserved.Remove(int.Parse(consolePort, CultureInfo.InvariantCulture));
+			}
 		}
 	}
-
-	/// <summary>The console ports adb looks for emulators on: the even ports from this one to <see cref="LastConsolePort"/>.</summary>
-	private const int FirstConsolePort = 5554;
-
-	private const int LastConsolePort = 5584;
-
-	private static readonly HashSet<int> ReservedConsolePorts = [];
-
-	private static readonly Lock ReservedConsolePortsLock = new();
 
 	/// <summary>An emulator instance that was started, known by its process and its output file.</summary>
 	/// <param name="Pid">
@@ -1375,21 +1380,56 @@ public sealed partial record AndroidDeviceConfig(
 	/// Their process ids (empty when none listens), or <c>null</c> when lsof could not tell: it did not
 	/// complete, or it exited non-zero with something on standard error.
 	/// </returns>
-	private static IReadOnlyList<int>? ListPortListeners(string port)
-	{
-		var lsof = ProcessRunner.RunWithResult(LsofPath, ["-nP", $"-iTCP:{port}", "-sTCP:LISTEN", "-t"]);
-		// -t also turns off lsof's warnings, so standard error stays empty unless lsof fails; lsof
-		// exits 1 with nothing on standard error when no process listens on the port.
-		return
-			lsof is { Status: ProcessRunner.ShellResultStatus.Completed }
-			&& (lsof.ExitCode == 0 || string.IsNullOrWhiteSpace(lsof.Error))
+	private static IReadOnlyList<int>? ListPortListeners(string port) =>
+		ListListeningSockets(port, "-t") is { } pids
 			?
 			[
-				.. lsof
-					.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				.. pids
+					.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
 					.Select(static pid => int.Parse(pid, NumberStyles.None, CultureInfo.InvariantCulture)),
 			]
 			: null;
+
+	/// <summary>Lists the console ports a process on this machine listens on.</summary>
+	/// <returns>The ports from <see cref="ConsolePortPool.FirstPort"/> to <see cref="ConsolePortPool.LastPort"/> that a process listens on.</returns>
+	/// <exception cref="InvalidOperationException">lsof could not tell.</exception>
+	private static IReadOnlySet<int> ListListeningConsolePorts() =>
+		ParseListeningPorts(
+			ListListeningSockets($"{ConsolePortPool.FirstPort}-{ConsolePortPool.LastPort}", "-Fn")
+				?? throw new InvalidOperationException(
+					$"lsof could not list the processes listening on the emulator console ports from {ConsolePortPool.FirstPort} to {ConsolePortPool.LastPort}"
+				)
+		);
+
+	/// <summary>Reads the ports from what <c>lsof -Fn</c> prints for listening sockets.</summary>
+	/// <param name="lsofOutput">lsof's output: a <c>p</c> line for each process, an <c>f</c> line for each of its sockets, and after each an <c>n</c> line naming its address, such as <c>n*:5554</c>.</param>
+	/// <returns>The ports the sockets listen on.</returns>
+	internal static IReadOnlySet<int> ParseListeningPorts(string lsofOutput) =>
+		lsofOutput
+			.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+			.Where(static line => line.StartsWith('n'))
+			.Select(static address =>
+				int.Parse(address[(address.LastIndexOf(':') + 1)..], NumberStyles.None, CultureInfo.InvariantCulture)
+			)
+			.ToHashSet();
+
+	/// <summary>Runs lsof over the TCP sockets on this machine that listen on some ports.</summary>
+	/// <param name="ports">The port, or the range of ports such as <c>5554-5584</c>.</param>
+	/// <param name="outputFlag">The lsof flag choosing what it prints for each socket.</param>
+	/// <returns>
+	/// lsof's output (empty when nothing listens), or <c>null</c> when lsof could not tell: it did not complete, or it
+	/// exited non-zero with something on standard error.
+	/// </returns>
+	private static string? ListListeningSockets(string ports, string outputFlag)
+	{
+		// -w turns off lsof's warnings, so standard error stays empty unless lsof fails; lsof exits 1 with nothing on
+		// standard error when nothing listens on the ports.
+		var lsof = ProcessRunner.RunWithResult(LsofPath, ["-nPw", $"-iTCP:{ports}", "-sTCP:LISTEN", outputFlag]);
+		return
+			lsof is { Status: ProcessRunner.ShellResultStatus.Completed }
+			&& (lsof.ExitCode == 0 || string.IsNullOrWhiteSpace(lsof.Error))
+				? lsof.Output
+				: null;
 	}
 
 	private const string EmulatorSerialPrefix = "emulator-";

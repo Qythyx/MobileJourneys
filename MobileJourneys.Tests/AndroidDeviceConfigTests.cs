@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Globalization;
 using System.Xml.XPath;
 using AwesomeAssertions;
 using NUnit.Framework;
@@ -531,54 +530,57 @@ public sealed class AndroidDeviceConfigTests
 	}
 
 	[Test]
-	public void ReservedPortsAreNotReservedAgainUntilReleased()
+	public void ReservedConsolePortIsNotReservedAgainUntilReleased()
 	{
-		List<string> reserved = [];
-		try
-		{
-			var first = AndroidDeviceConfig.ReserveConsolePort();
-			reserved.Add(first);
-			var second = AndroidDeviceConfig.ReserveConsolePort();
-			reserved.Add(second);
-			AndroidDeviceConfig.ReleaseConsolePort(first);
-			_ = reserved.Remove(first);
-			var third = AndroidDeviceConfig.ReserveConsolePort();
-			reserved.Add(third);
+		var pool = new AndroidDeviceConfig.ConsolePortPool(static () => new HashSet<int>());
 
-			var consolePorts = Enumerable
-				.Range(0, 16)
-				.Select(index => (5554 + (2 * index)).ToString(CultureInfo.InvariantCulture));
-			_ = new[] { first, second }.Should().BeSubsetOf(consolePorts);
-			_ = second.Should().NotBe(first);
-			_ = third.Should().Be(first);
-		}
-		finally
-		{
-			reserved.ForEach(AndroidDeviceConfig.ReleaseConsolePort);
-		}
+		var first = pool.Reserve();
+		var second = pool.Reserve();
+		pool.Release(first);
+		var third = pool.Reserve();
+
+		_ = (first, second, third).Should().Be(("5554", "5556", "5554"));
 	}
 
 	[Test]
-	public void StopDeviceReleasesItsConsolePort()
+	public void ConsolePortSomethingListensOnIsSkipped()
 	{
-		using var log = new TestRunLog();
-		var consolePort = AndroidDeviceConfig.ReserveConsolePort();
-		string? next = null;
-		try
-		{
-			TestDeviceConfigs.Android.StopDevice($"emulator-{consolePort}", log.Log);
-			next = AndroidDeviceConfig.ReserveConsolePort();
+		var pool = new AndroidDeviceConfig.ConsolePortPool(static () => new HashSet<int> { 5554, 5555, 5558 });
 
-			_ = next.Should().Be(consolePort);
-		}
-		finally
+		_ = (pool.Reserve(), pool.Reserve()).Should().Be(("5556", "5560"));
+	}
+
+	[Test]
+	public void ReservingFailsWhenEveryConsolePortIsInUse()
+	{
+		var pool = new AndroidDeviceConfig.ConsolePortPool(static () => new HashSet<int> { 5554, 5556 });
+		for (var port = 5558; port <= 5584; port += 2)
 		{
-			AndroidDeviceConfig.ReleaseConsolePort(consolePort);
-			if (next is not null)
-			{
-				AndroidDeviceConfig.ReleaseConsolePort(next);
-			}
+			_ = pool.Reserve();
 		}
+
+		_ = pool.Invoking(static p => p.Reserve())
+			.Should()
+			.Throw<InvalidOperationException>()
+			.WithMessage("every emulator console port from 5554 to 5584 is in use");
+	}
+
+	[Test]
+	public void ListeningPortsAreReadFromLsofAddresses()
+	{
+		const string lsofOutput = """
+			p16291
+			f3
+			n*:5560
+			p16395
+			f3
+			n127.0.0.1:5554
+			f4
+			n[::1]:5555
+
+			""";
+
+		_ = AndroidDeviceConfig.ParseListeningPorts(lsofOutput).Should().BeEquivalentTo([5560, 5554, 5555]);
 	}
 
 	/// <summary>Builds what <c>screencap</c> writes for a 2x1 screen.</summary>
