@@ -571,7 +571,7 @@ public sealed partial record AndroidDeviceConfig(
 			XDocument
 				.Parse(pageSource)
 				.Descendants()
-				.FirstOrDefault(node =>
+				.FirstOrDefault(static node =>
 					node.Attribute("resource-id")?.Value == "com.android.systemui:id/expandableNotificationRow"
 				)
 				?.Attribute("bounds")
@@ -1151,7 +1151,9 @@ public sealed partial record AndroidDeviceConfig(
 				}
 			}
 
-			throw new InvalidOperationException($"every emulator console port from {FirstPort} to {LastPort} is in use");
+			throw new InvalidOperationException(
+				$"every emulator console port from {FirstPort} to {LastPort} is in use"
+			);
 		}
 
 		/// <summary>Lets a console port be picked again once its device has stopped or failed to start.</summary>
@@ -1384,8 +1386,7 @@ public sealed partial record AndroidDeviceConfig(
 		ListListeningSockets(port, "-t") is { } pids
 			?
 			[
-				.. pids
-					.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+				.. pids.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
 					.Select(static pid => int.Parse(pid, NumberStyles.None, CultureInfo.InvariantCulture)),
 			]
 			: null;
@@ -1428,8 +1429,8 @@ public sealed partial record AndroidDeviceConfig(
 		return
 			lsof is { Status: ProcessRunner.ShellResultStatus.Completed }
 			&& (lsof.ExitCode == 0 || string.IsNullOrWhiteSpace(lsof.Error))
-				? lsof.Output
-				: null;
+			? lsof.Output
+			: null;
 	}
 
 	private const string EmulatorSerialPrefix = "emulator-";

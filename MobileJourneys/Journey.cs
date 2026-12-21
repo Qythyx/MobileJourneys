@@ -67,7 +67,7 @@ public sealed class Journey
 	/// <param name="deviceFolds">Whether the device folds.</param>
 	public IEnumerable<(string Container, string StepName)> ExpectedStepLocations(bool deviceFolds) =>
 		NumberStepsRunningOn(deviceFolds)
-			.Select(numbered => (numbered.Container, FormatStepName(numbered.Number, numbered.Step.Name)))
+			.Select(static numbered => (numbered.Container, FormatStepName(numbered.Number, numbered.Step.Name)))
 			.Prepend((ContainerForStep(1), FormatStepName(1, InitialName)));
 
 	/// <summary>
