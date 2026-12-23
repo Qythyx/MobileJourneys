@@ -1105,14 +1105,17 @@ public sealed partial record AndroidDeviceConfig(
 
 	private const string NoWindowFlag = "-no-window";
 
-	/// <summary>Builds the arguments that start a read-only instance of this AVD without a window.</summary>
+	private const string NoSnapshotLoadFlag = "-no-snapshot-load";
+
+	/// <summary>Builds the arguments that cold-boot a read-only instance of this AVD without a window.</summary>
 	/// <param name="consolePort">The console port the instance listens on, which names its serial.</param>
 	/// <returns>The emulator's arguments.</returns>
 	private string[] EmulatorArguments(string consolePort) =>
 		// Read-only, since the emulator lets several instances share an AVD only when every one of them is. No
 		// window, since macOS drops an emulator whose window is covered to background priority, where its virtual
-		// CPUs share the few efficiency cores, and the app then takes longer to start than a journey waits.
-		["-avd", AvdName, NoWindowFlag, ReadOnlyFlag, "-port", consolePort];
+		// CPUs share the few efficiency cores, and the app then takes longer to start than a journey waits. No
+		// snapshot load, since journeys would otherwise start from whatever state the AVD was last closed in.
+		["-avd", AvdName, NoWindowFlag, ReadOnlyFlag, NoSnapshotLoadFlag, "-port", consolePort];
 
 	private static readonly ConsolePortPool ConsolePorts = new(ListListeningConsolePorts);
 
@@ -1238,10 +1241,9 @@ public sealed partial record AndroidDeviceConfig(
 
 	/// <inheritdoc/>
 	/// <remarks>
-	/// The instance is killed outright: stopped gracefully, a writable instance saves its quick-boot
-	/// snapshot, and the fresh boot would load the very state it was restarted to escape. Its process
-	/// is found from the console port its serial names, without asking the device, and it comes back
-	/// on that same port so the serial holds.
+	/// The instance is killed outright, since stopping it gracefully could block on one that is wedged.
+	/// Its process is found from the console port its serial names, without asking the device, and it
+	/// comes back on that same port so the serial holds.
 	/// </remarks>
 	internal override bool RestartDevice(string deviceId, TimeSpan timeout, RunLog log)
 	{
