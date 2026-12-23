@@ -513,9 +513,10 @@
 		}
 
 
-		/* The followed step: a ring around the whole thumbnail, outside the image's own failed, new or
-		   passed outline. */
-		.shot.followed {
+		/* The followed step, or the one found with /: a ring around the whole thumbnail, outside the
+		   image's own failed, new or passed outline. */
+		.shot.followed,
+		.shot.found {
 			border-radius: 6px;
 			box-shadow: 0 0 0 calc(3px * var(--inv)) var(--accent);
 		}
@@ -845,14 +846,14 @@
 		}
 
 		/* --- overlays --- */
-		/* Finding a journey or branch over the graph, or choosing journeys to rerun over the zoom view. */
+		/* Finding a journey, branch or step over the graph, or choosing journeys to rerun over the zoom view. */
 		#picker {
 			position: fixed;
 			top: 56px;
 			left: 50%;
 			transform: translateX(-50%);
 			min-width: 360px;
-			max-width: calc(100vw - 32px);
+			max-width: min(640px, calc(100vw - 32px));
 			z-index: 45;
 			display: none;
 			flex-direction: column;
@@ -905,7 +906,16 @@
 			font-size: 11px;
 		}
 
-		#picker li.active .where {
+		#picker li .steps {
+			margin-left: 12px;
+			color: var(--muted);
+			font-size: 11px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+		}
+
+		#picker li.active .where,
+		#picker li.active .steps {
 			color: inherit;
 			opacity: 0.75;
 		}
@@ -971,23 +981,33 @@
 			font-family: inherit;
 		}
 
-		#toast {
+		#messages {
 			position: fixed;
 			bottom: 18px;
-			left: 50%;
-			transform: translateX(-50%);
+			left: 16px;
+			right: 16px;
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+			gap: 8px;
+			z-index: 70;
+			pointer-events: none;
+		}
+
+		#toast,
+		#chord {
 			background: var(--panel2);
 			border: 1px solid var(--border);
 			color: var(--text);
 			padding: 8px 16px;
 			border-radius: 8px;
 			display: none;
-			z-index: 70;
 			font-size: 12px;
 		}
 
-		#toast.chord {
+		#chord {
 			border-color: var(--accent);
+			white-space: pre-wrap;
 		}
 
 		/* Only ever shown for a runner that died without reporting anything, so it opens expanded and
@@ -1084,7 +1104,10 @@
 		<div class="rhd"><b></b><span class="close" title="Close (Esc)">✕</span></div>
 		<pre></pre>
 	</div>
-	<div id="toast"></div>
+	<div id="messages">
+		<div id="toast"></div>
+		<div id="chord"></div>
+	</div>
 	<script src="manifest.js"></script>
 	<script>
 		"use strict";
@@ -1104,9 +1127,11 @@
 			// The followed step whose zoom view a switch to a device without it closed, so that switching to
 			// a device with it opens the zoom view again. Closing the zoom view any other way clears it.
 			let zoomClosedBySwitch = null;
-			let found = null;        // { name, path } of the journey or branch last found with /, which ← / → open from the graph
+			// { name, path } of the journey or branch last found with /, which ← / → open from the graph. A
+			// journey found by one of its steps has that `step` too, and `path` is then the step's box.
+			let found = null;
 			let picker = null;       // while the picker is open: what openPicker was given, its entries, and the active one
-			let chord = null, chordTimer = null, runEvents = null, clockTimer = null;
+			let chord = null, runEvents = null, clockTimer = null;
 			let rerunTarget = null;  // { journeys, ask } an r chord reruns, and whether to ask which of several
 			// The rerun being watched, built from the events its process reports. `steps` maps a device config to
 			// its "container/step" results; `scope` maps each device config the run covers to the
@@ -1296,9 +1321,10 @@
 					if (keepZoom) { zoomClosedBySwitch = following; }
 				}
 				followed = following;
-				const fig = at && $(`#world .shot[data-container="${cssEscape(at.container)}"][data-step="${cssEscape(at.step)}"]`);
+				const fig = at && stepFigure(at.container, at.step);
 				if (fig) { centreOn(fig); } else { fitView(); }
 			}
+			const stepFigure = (container, step) => $(`#world .shot[data-container="${cssEscape(container)}"][data-step="${cssEscape(step)}"]`);
 			// Width over height of the screenshot a step shows on `cfg`: its baseline, or the new capture of a
 			// step with none. Null when neither is stored.
 			const stepAspect = (cfg, at) => {
@@ -1400,6 +1426,7 @@
 					// panes and actions live in the zoom view (z / click), so every node stays thumbnail-
 					// sized regardless of which step is followed.
 					if (followed && followed.container === n.path && followed.step === step) { fig.classList.add("followed"); }
+					if (foundHere && found.step === step) { fig.classList.add("found"); }
 					if (resolvedHere && resolved.step === step && stepFails.length === 0) {
 						fig.classList.add("passed");
 						const ok = document.createElement("span");
@@ -1850,7 +1877,7 @@
 			// journeys share and forward again returns along the same journey rather than stopping where they
 			// part. Anything that changes the view some other way starts over from what it then shows.
 			// From the graph, they open what / found at its first (→) or last (←) step: a journey's from end to
-			// end, a branch's only those in its own box.
+			// end, a branch's only those in its own box. A journey found by one of its steps opens at that step.
 			function stepThroughJourney(delta) {
 				const at = zoomStep;
 				if (!at) {
@@ -1865,6 +1892,11 @@
 				openStepZoom({ ...next, journeys });
 			}
 			function openFound(delta) {
+				if (found.step !== undefined) {
+					const at = stepOnSelectedConfig({ container: found.path, step: found.step, journeys: [found.name] });
+					if (at) { openStepZoom(at); }
+					return;
+				}
 				const isJourney = M.journeys[found.name] !== undefined && runsOnSelectedConfig(found.name) && journeyEnd(found.name) === found.path;
 				const steps = isJourney
 					? journeyPath(found.name)
@@ -2398,9 +2430,10 @@
 			}
 
 			// ---------- picker: a box to type into over a list to choose from ----------
-			// `options.matches(query)` lists the { name, where } entries for what is typed. `show` follows the
-			// highlighted entry, or undefined when there is none; Enter or a click passes it to `pick`, Esc to
-			// `cancel`, and leaving the box any other way to `leave`.
+			// `options.matches(query)` lists the { name, where, steps } entries for what is typed. `show` follows
+			// the highlighted entry, or undefined when there is none; Enter or a click passes it to `pick`,
+			// Shift+Enter to `run` where the options have one, Esc to `cancel`, and leaving the box any other way
+			// to `leave`.
 			function openPicker(options) {
 				picker = { ...options, entries: [], active: 0 };
 				const input = $("#picker input");
@@ -2415,7 +2448,7 @@
 				picker.entries = picker.matches(query);
 				const list = $("#picker ul");
 				list.innerHTML = "";
-				picker.entries.forEach(({ name, where }, i) => {
+				picker.entries.forEach(({ name, where, steps }, i) => {
 					const li = document.createElement("li");
 					li.textContent = name;
 					if (where) {
@@ -2423,6 +2456,12 @@
 						span.className = "where";
 						span.textContent = where;
 						li.appendChild(span);
+					}
+					if (steps?.length > 0) {
+						const matched = document.createElement("div");
+						matched.className = "steps";
+						matched.textContent = steps.map((s) => s.step).join(" · ");
+						li.appendChild(matched);
 					}
 					li.dataset.index = i;
 					list.appendChild(li);
@@ -2442,7 +2481,7 @@
 				items[index]?.scrollIntoView({ block: "nearest" });
 				picker.show(picker.entries[index]);
 			}
-			// `how` names the option that takes the highlighted entry: "pick", "cancel" or "leave".
+			// `how` names the option that takes the highlighted entry: "pick", "run", "cancel" or "leave".
 			function closePicker(how) {
 				const closing = picker;
 				picker = null;
@@ -2458,12 +2497,7 @@
 					e.preventDefault();
 					if (count > 0) { showPickerEntry((picker.active + (e.key === "ArrowDown" ? 1 : -1) + count) % count); }
 				}
-				else if (e.key === "Enter" && e.shiftKey && picker.run) {
-					const { run } = picker;
-					closePicker("cancel");
-					run(e.target.value);
-				}
-				else if (e.key === "Enter") { closePicker("pick"); }
+				else if (e.key === "Enter") { closePicker(e.shiftKey && picker.run ? "run" : "pick"); }
 				else if (e.key === "Escape") { closePicker("cancel"); }
 			});
 			$("#picker input").addEventListener("blur", () => { if (picker) { closePicker("leave"); } });
@@ -2476,74 +2510,103 @@
 					closePicker("pick");
 				}
 			});
-			// The `entries` whose name, or the capitals its words start with, contain `query`, ignoring case,
-			// best match first. Entries that match equally well keep their order.
+			// How well `query` matches `name`, or the capitals its words start with, ignoring case: 0 is best,
+			// -1 no match.
+			function matchRank(name, query) {
+				const q = query.toLowerCase(), lower = name.toLowerCase(), capitals = name.replace(/[^A-Z]/g, "").toLowerCase();
+				return [lower.startsWith(q), capitals.startsWith(q), lower.includes(q), capitals.includes(q)].indexOf(true);
+			}
+			// The `entries` whose name matches `query`, best match first, then by name.
 			function namesMatching(entries, query) {
-				const q = query.toLowerCase();
-				const rank = (name) => {
-					const lower = name.toLowerCase(), capitals = name.replace(/[^A-Z]/g, "").toLowerCase();
-					return [lower.startsWith(q), capitals.startsWith(q), lower.includes(q), capitals.includes(q)].indexOf(true);
-				};
 				return entries
-					.map((entry) => ({ entry, rank: rank(entry.name) }))
+					.map((entry) => ({ entry, rank: matchRank(entry.name, query) }))
 					.filter((m) => m.rank >= 0)
 					.sort((a, b) => a.rank - b.rank || a.entry.name.localeCompare(b.entry.name))
 					.map((m) => m.entry);
 			}
 
-			// ---------- find a journey or branch (/) ----------
+			// ---------- find a journey, branch or step (/) ----------
+			// The journeys and branches whose names match `query`, then the journeys only a step's name matches.
+			// Each of the two starts with an entry for all its journeys when it has several. An entry's `target` is
+			// what / finds, null when this device doesn't have it, and its `journeys` are the ones Shift+Enter
+			// reruns, none for a branch.
+			function searchMatches(query) {
+				if (query === "") { return []; }
+				const journeys = Object.keys(M.journeys).sort().map((name) => {
+					const path = journeyEnd(name), here = runsOnSelectedConfig(name);
+					return {
+						name,
+						where: !here ? `not on ${config}` : path === name ? null : path,
+						steps: journeyPath(name).filter((s) => matchRank(s.step, query) >= 0),
+						journeys: [name],
+						target: here ? { name, path } : null,
+					};
+				});
+				const branches = nodesOfSelectedConfig()
+					.filter((n) => !journeys.some((j) => j.target && isNamedByBox(j.name, n.path)))
+					.sort((a, b) => a.path.localeCompare(b.path))
+					.map(({ name, path }) => ({ name, where: path === name ? null : path, journeys: [], target: { name, path } }));
+				const named = namesMatching([...journeys, ...branches], query);
+				const onlyByStep = journeys
+					.filter((j) => j.steps.length > 0 && !named.includes(j))
+					.map((j) => ({ ...j, target: j.target && { name: j.name, path: j.steps[0].container, step: j.steps[0].step } }));
+				const withAll = (entries, description) => {
+					const all = entries.flatMap((e) => e.journeys);
+					return all.length > 1
+						? [{ name: `${all.length} ${description}`, journeys: all, target: entries.find((e) => e.target)?.target ?? null }, ...entries]
+						: entries;
+				};
+				return [...withAll(named, "matching journeys"), ...withAll(onlyByStep, "journeys matching only by step")];
+			}
 			function openSearch() {
 				closeZoom();
 				$("#help").style.display = "none";
 				const before = { found, tx, ty, scale };
 				const show = (match) => {
-					found = match ?? before.found;
+					const target = match?.target;
+					found = target ?? before.found;
 					render();
-					if (match === undefined) {
-						animateTo(before.tx, before.ty, before.scale);
+					if (target) {
+						focusOn(target.step === undefined
+							? $(`#world .node[data-path="${cssEscape(target.path)}"]`)
+							: stepFigure(target.path, target.step));
 					} else {
-						const node = $(`#world .node[data-path="${cssEscape(match.path)}"]`);
-						if (node) { focusOn(node); }
+						animateTo(before.tx, before.ty, before.scale);
 					}
 				};
 				openPicker({
-					placeholder: "Find a journey or branch (Shift+Enter: rerun the journeys whose names match)",
-					noMatch: "no journey or branch matches",
-					// Every box, and every journey whose box is named otherwise, as its chip is.
-					matches: (query) => (query === "" ? [] : namesMatching(
-						nodesOfSelectedConfig()
-							.flatMap((n) => [n.name, ...chipsFor(n.path)].map((name) => ({ name, path: n.path, where: name === n.path ? null : n.path })))
-							.sort((a, b) => a.path.localeCompare(b.path)),
-						query
-					)),
+					placeholder: "Find a journey, branch or step (Shift+Enter: rerun what is highlighted)",
+					noMatch: "no journey, branch or step matches",
+					matches: searchMatches,
 					show,
 					// What was found takes over from the selected failure as what z opens.
 					pick: (match) => {
-						if (match) {
+						if (match?.target) {
 							setSelected(-1);
 							followed = null;
 							render();
+						} else if (match) {
+							toast(`not on ${config}: ${match.name}`);
 						}
 					},
 					cancel: () => show(undefined),
 					leave: () => {},
-					// Every journey whose name matches, on any device, not only the ones this device lists.
-					run: (query) => {
-						const journeys = query === "" ? [] : namesMatching(Object.keys(M.journeys).map((name) => ({ name })), query).map((m) => m.name);
-						if (journeys.length === 0) { toast("no journey matches"); return; }
-						startChord("r", { journeys, ask: false });
+					run: (match) => {
+						show(undefined);
+						if (!match) { toast("no journey matches"); }
+						else if (match.journeys.length === 0) { toast(`${match.name} is a branch; highlight a journey to rerun it`); }
+						else { startChord("r", { journeys: match.journeys, ask: false }); }
 					},
 				});
 			}
 
 			// ---------- overlays ----------
-			function toast(text, isChord) {
+			function toast(text) {
 				const t = $("#toast");
 				t.textContent = text;
-				t.classList.toggle("chord", !!isChord);
 				t.style.display = "block";
 				clearTimeout(toast._h);
-				toast._h = setTimeout(() => { t.style.display = "none"; }, isChord ? 4000 : 2500);
+				toast._h = setTimeout(() => { t.style.display = "none"; }, 2500);
 			}
 
 			const HELP = [
@@ -2553,21 +2616,21 @@
 					["[ / ]", "previous / next device"],
 					["f", "fit the whole tree to the window"],
 					["u", "reload the screenshots from disk"],
-					["Esc", "close overlay, cancel a pending chord; with none open, let go of what / found"],
+					["Esc", "cancel a pending chord, or else close the overlay; with none open, let go of what / found"],
 				]],
-				["Find a journey or branch", [
-					["/", "find a journey or branch by name, or the capitals of its words"],
+				["Find a journey, branch or step", [
+					["/", "find a journey, branch or step by name, or the capitals of its words"],
 					["↑ / ↓", "previous / next match, shown in the graph as you go"],
 					["Enter", "keep the match, which z then opens"],
-					["Shift+Enter then r / a / f", "rerun every journey whose name matches, on this device / all devices / the devices where it is failing"],
+					["Shift+Enter then r / a / f", "rerun the journey highlighted, or all those the highlighted count covers, on this device / all devices / the devices where they are failing"],
 					["Shift+Enter then R / A / F", "the same, rebuilding the app first"],
 					["Esc", "go back to where the graph was"],
-					["← / →", "open the found journey at its last / first step, or the found branch at its own"],
+					["← / →", "open the found journey at its last / first step, or at the step that matched, or the found branch at its own"],
 				]],
 				["Failures", [
 					["j / ↓", "next failure"],
 					["k / ↑", "previous failure"],
-					["z", "open the selected failure in the zoom view, or what / found at its first step; or close it"],
+					["z", "open the selected failure in the zoom view, or what / found at its first or matched step; or close it"],
 					["a", "accept the selected failure's new baseline"],
 					["x", "discard the selected failure's result"],
 				]],
@@ -2630,25 +2693,26 @@
 			$("#help").addEventListener("click", (e) => { if (e.target.id === "help") { $("#help").style.display = "none"; } });
 
 			// ---------- keyboard ----------
+			// The prompt stays until a letter or Esc ends the chord, in its own element so that no toast replaces it.
 			function startChord(prefix, target) {
 				chord = prefix;
 				rerunTarget = target ?? null;
-				toast(prefix === "R"
+				const prompt = $("#chord");
+				prompt.textContent = prefix === "R"
 					? "rerun all:  r = as-is   R = + rebuild app   f = failures only   F = failures + rebuild   d = this device   D = this device + rebuild   (Esc cancels)"
-					: `rerun ${journeyLabel(rerunTarget.journeys)}:  ${rerunScopes.map((s) => `${s.key} = ${s.devices}`).join("   ")}   Shift = + rebuild app   (Esc cancels)`, true);
-				clearTimeout(chordTimer);
-				chordTimer = setTimeout(() => { chord = null; }, 4000);
+					: `rerun ${journeyLabel(rerunTarget.journeys)}:  ${rerunScopes.map((s) => `${s.key} = ${s.devices}`).join("   ")}   Shift = + rebuild app   (Esc cancels)`;
+				prompt.style.display = "block";
+			}
+			function endChord() {
+				chord = null;
+				$("#chord").style.display = "none";
 			}
 			function resolveChord(key) {
-				clearTimeout(chordTimer);
-				chord = null;
 				const s = rerunScopes.find((x) => x.key === key.toLowerCase());
 				if (!s) { toast("rerun cancelled"); return; }
 				rerunJourneys(rerunTarget.journeys, s, key !== s.key, rerunTarget.ask);
 			}
 			function resolveAllChord(key) {
-				clearTimeout(chordTimer);
-				chord = null;
 				const combos = {
 					r: [false, false, false], R: [false, true, false],
 					f: [true, false, false], F: [true, true, false],
@@ -2663,6 +2727,14 @@
 				// Shift goes down on its own before the key it capitalises, which would end a pending chord.
 				if (e.metaKey || e.ctrlKey || e.altKey || e.key === "Shift") { return; }
 				const k = e.key;
+				if (chord !== null) {
+					e.preventDefault();
+					const resolve = chord === "r" ? resolveChord : resolveAllChord;
+					const isLetter = /^[a-z]$/i.test(k);
+					if (isLetter || k === "Escape") { endChord(); }
+					if (isLetter) { resolve(k); }
+					return;
+				}
 				if (k === "Escape") {
 					// What was found outlasts the views opened on it, and goes only once they are closed.
 					const covered = zoomed || $("#help").style.display === "flex";
@@ -2670,14 +2742,11 @@
 						found = null;
 						render();
 					}
-					chord = null;
 					$("#help").style.display = "none";
 					closeRunnerPanel();
 					closeZoom();
 					return;
 				}
-				if (chord === "r") { e.preventDefault(); resolveChord(k); return; }
-				if (chord === "R") { e.preventDefault(); resolveAllChord(k); return; }
 				if (k === "/") { e.preventDefault(); openSearch(); return; }
 				if (k === "?") { e.preventDefault(); const h = $("#help"); h.style.display = h.style.display === "flex" ? "none" : "flex"; return; }
 				if (k >= "1" && k <= "9") {

@@ -383,8 +383,8 @@ Run with `--review` to serve the viewer locally, where you can also act on what 
 - Accept a new screenshot as the baseline, or discard it, or accept every one for a device config at
   once.
 - Delete the files no journey uses.
-- Rerun a journey, or every journey whose name matches a search, for one device config, for every
-  device config or for those where it failed.
+- Rerun a journey, or every journey a search matches by name or by step, for one device config, for
+  every device config or for those where it failed.
 
 Press `?` in the page for its keyboard shortcuts.
 
