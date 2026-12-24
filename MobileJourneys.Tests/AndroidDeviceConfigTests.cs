@@ -170,6 +170,16 @@ public sealed class AndroidDeviceConfigTests
 		_ = AndroidDeviceConfig.FindStatusBarFault(StatusBarSource(132), PixelCutout).Should().BeNull();
 
 	[Test]
+	public void FindStatusBarFaultReadsAndroid13sStatusBar() =>
+		_ = AndroidDeviceConfig
+			.FindStatusBarFault(
+				"        InsetsSource type=ITYPE_STATUS_BAR frame=[0,0][1080,74] visible=true insetsRoundedCornerFrame=false",
+				PixelCutout
+			)
+			.Should()
+			.Be("its status bar is 74 px tall, shorter than its 132 px camera cutout");
+
+	[Test]
 	public void FindStatusBarFaultAcceptsAScreenWithoutACutout() =>
 		_ = AndroidDeviceConfig.FindStatusBarFault(StatusBarSource(48), string.Empty).Should().BeNull();
 
@@ -417,6 +427,22 @@ public sealed class AndroidDeviceConfigTests
 	[Test]
 	public void ParseNavigationBarHeightReadsTheBandTheBarTakesFromTheScreen() =>
 		_ = AndroidDeviceConfig.ParseNavigationBarHeight(UnfoldedWindowInsets).Should().Be(78);
+
+	[Test]
+	public void ParseNavigationBarHeightReadsAndroid13sBar() =>
+		_ = AndroidDeviceConfig
+			.ParseNavigationBarHeight(
+				"        InsetsSource type=ITYPE_NAVIGATION_BAR frame=[0,1232][720,1280] visible=true insetsRoundedCornerFrame=false"
+			)
+			.Should()
+			.Be(48);
+
+	[Test]
+	public void ThreeButtonNavigationLeavesTheNavigationBarInComparisons() =>
+		_ = (TestDeviceConfigs.Android with { HasThreeButtonNavigation = true })
+			.GetHomeIndicatorMaskHeight("emulator-5554")
+			.Should()
+			.Be(0);
 
 	[Test]
 	public void ParseNavigationBarHeightFailsWithoutTheBarsInset() =>

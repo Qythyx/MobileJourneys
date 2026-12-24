@@ -59,6 +59,12 @@ public sealed partial record AndroidDeviceConfig(
 	/// <inheritdoc/>
 	internal override string DeviceKey => $"Android AVD {AvdName}";
 
+	/// <summary>
+	/// Whether the devices are switched to three-button navigation, whose bar is compared; otherwise they are switched
+	/// to gesture navigation, whose bar is left out of comparisons.
+	/// </summary>
+	public bool HasThreeButtonNavigation { get; init; }
+
 	/// <summary>The activity the Appium session opens on, falling back to <c>$"{AppIdentifier}.MainActivity"</c>.</summary>
 	public string ResolvedMainActivity => MainActivity ?? $"{AppIdentifier}.MainActivity";
 
@@ -659,7 +665,9 @@ public sealed partial record AndroidDeviceConfig(
 	// Appium reports the navigation bar as the window that draws it, which on a large screen is the taskbar's
 	// window, far taller than the band the bar takes from the app. The band is the bar's inset.
 	internal override int GetHomeIndicatorMaskHeight(string deviceId) =>
-		ParseNavigationBarHeight(RunAdb(deviceId, "shell", "dumpsys", "window")?.Output ?? string.Empty);
+		HasThreeButtonNavigation
+			? 0
+			: ParseNavigationBarHeight(RunAdb(deviceId, "shell", "dumpsys", "window")?.Output ?? string.Empty);
 
 	/// <summary>
 	/// Reads how tall a band the navigation bar takes from the bottom of the screen in use, out of <c>dumpsys window</c>
@@ -700,6 +708,16 @@ public sealed partial record AndroidDeviceConfig(
 		// The spell checker underlines a typed test value it does not know, some time after the
 		// keyboard has gone, so whether a screenshot carries the underline is a race.
 		_ = RunAdb(deviceId, "shell", "settings", "put", "secure", "spell_checker_enabled", "0");
+
+		_ = RunAdbOrThrow(
+			deviceId,
+			"shell",
+			"cmd",
+			"overlay",
+			"enable-exclusive",
+			"--category",
+			$"com.android.internal.systemui.navbar.{(HasThreeButtonNavigation ? "threebutton" : "gestural")}"
+		);
 	}
 
 	internal override void VerifyDependencies()
@@ -1553,7 +1571,12 @@ public sealed partial record AndroidDeviceConfig(
 			if (cutout is not null)
 			{
 				found = FindStatusBarFault(
-					RunAdb(deviceId, "shell", "dumpsys window | grep -m1 type=statusBars")?.Output ?? string.Empty,
+					RunAdb(
+						deviceId,
+						"shell",
+						"dumpsys window | grep -m1 -E 'type=(statusBars|ITYPE_STATUS_BAR) frame'"
+					)?.Output
+						?? string.Empty,
 					cutout
 				);
 			}
@@ -1618,13 +1641,16 @@ public sealed partial record AndroidDeviceConfig(
 		return fault;
 	}
 
-	[GeneratedRegex(@"type=statusBars frame=\[\d+,\d+\]\[\d+,(\d+)\]")]
+	// Android 13 names the bars ITYPE_STATUS_BAR and ITYPE_NAVIGATION_BAR, and gives their sources no id.
+	[GeneratedRegex(@"type=(?:statusBars|ITYPE_STATUS_BAR) frame=\[\d+,\d+\]\[\d+,(\d+)\]")]
 	private static partial Regex StatusBarBottom();
 
 	[GeneratedRegex(@"DisplayCutout\{insets=Rect\(\d+, (\d+) - ")]
 	private static partial Regex CutoutTop();
 
-	[GeneratedRegex(@"InsetsSource id=\w+ type=navigationBars frame=\[\d+,(\d+)\]\[\d+,(\d+)\]")]
+	[GeneratedRegex(
+		@"InsetsSource (?:id=\w+ )?type=(?:navigationBars|ITYPE_NAVIGATION_BAR) frame=\[\d+,(\d+)\]\[\d+,(\d+)\]"
+	)]
 	private static partial Regex NavigationBarFrame();
 
 	/// <summary>
