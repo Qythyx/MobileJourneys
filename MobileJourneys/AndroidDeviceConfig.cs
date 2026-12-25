@@ -584,6 +584,21 @@ public sealed partial record AndroidDeviceConfig(
 				?.Value
 		);
 
+	/// <inheritdoc/>
+	/// <remarks>
+	/// A corner of radius r is clear of a rectangle moved in by r × (1 - 1/√2). Android rounds the notification by
+	/// 28dp, which needs 8.2dp, and starts its content 16dp in.
+	/// </remarks>
+	internal override int GetNotificationBannerCornerInset(AppiumDriver driver)
+	{
+		const int InsetDp = 9;
+		const double DensityOfOnePixelPerDp = 160;
+		return (int)
+			Math.Ceiling(
+				InsetDp * driver.GetDict("mobile: deviceInfo").GetInt("displayDensity") / DensityOfOnePixelPerDp
+			);
+	}
+
 	/// <summary>Reads a page-source node's <c>bounds</c> attribute, such as <c>[0,0][1026,2152]</c>.</summary>
 	/// <param name="bounds">The attribute's value, or <c>null</c> when the node or the attribute is missing.</param>
 	/// <returns>The bounds, or <c>null</c> when there are none to read.</returns>

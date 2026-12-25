@@ -41,12 +41,6 @@ public sealed class TestDriver(
 	CancellationToken cancellationToken
 )
 {
-	/// <summary>
-	/// A mask ID that leaves out everything below the notification banner <see cref="WaitForNotificationBanner"/>
-	/// found, so a step compares only the banner. It names no element; the app need not carry it.
-	/// </summary>
-	public const string AutomationIdBelowNotification = "ScreenBelowNotification";
-
 	/// <summary>The underlying Appium driver.</summary>
 	public AppiumDriver App { get; } = app;
 
@@ -99,12 +93,12 @@ public sealed class TestDriver(
 	}
 
 	/// <summary>
-	/// When set, <see cref="DoActionAndCompareWithBaseline"/> compares this capture instead of
-	/// taking an Appium screenshot, and takes ownership of it. Set by
+	/// When set, <see cref="DoActionAndCompareWithBaseline"/> compares the banner in this capture instead of
+	/// taking an Appium screenshot, and takes ownership of the capture. Set by
 	/// <see cref="WaitForNotificationBanner"/>, so the step is compared on the very frame that
-	/// showed the banner rather than on a later one it may have left.
+	/// showed the banner rather than on a later one it may have left. The banner is in the window's coordinates.
 	/// </summary>
-	private Image<Rgb24>? _bannerScreenshot;
+	private (Image<Rgb24> Screen, Rectangle Banner)? _bannerCapture;
 
 	/// <summary>
 	/// The notification banner <see cref="WaitForNotificationBanner"/> last found, in the window's coordinates, until
@@ -536,7 +530,8 @@ public sealed class TestDriver(
 	/// page still transitioning — holds as still as a finished one, so stability alone stops the
 	/// polling too early; the baseline is what finished looks like. Falls back to comparing the
 	/// last capture once the budget runs out, so a step that really does differ still fails on its
-	/// screenshot, showing what it caught.
+	/// screenshot, showing what it caught. When the action ran <see cref="WaitForNotificationBanner"/>,
+	/// compares only the banner, on the capture that left.
 	/// </summary>
 	/// <param name="action">The test action to run.</param>
 	/// <param name="testStep">Identifies the step whose baseline the stable screenshot is compared against.</param>
@@ -560,57 +555,34 @@ public sealed class TestDriver(
 		// Measured before the capture, not after it. A step that masks an element is usually masking
 		// one that only exists while the action's work is in flight, and a screenshot is a slow round
 		// trip — taking it first spends the element's whole lifetime before anyone looks for it.
-		var maskElements = maskElementIds
-			.Where(id => id != AutomationIdBelowNotification)
-			.Select(GetElementRectangle)
-			.ToArray();
-		var masksBelowNotification = maskElementIds.Contains(AutomationIdBelowNotification);
+		var maskElements = maskElementIds.Select(GetElementRectangle).ToArray();
 
-		Rectangle[] MaskRegionsFor(Image image, bool showsBanner)
-		{
-			var imageSize = new System.Drawing.Size(image.Width, image.Height);
-			var elementAndSystemMasks = ImageHelpers.MapMaskRegions(
-				[.. maskElements.Concat(SystemMasks)],
-				capturedArea,
-				imageSize
-			);
-			Rectangle? banner =
-				_notificationBanner is { } found
-				&& ImageHelpers.MapMaskRegions([found], capturedArea, imageSize) is [var mapped]
-					? mapped
-					: null;
-			return
-			[
-				.. elementAndSystemMasks,
-				.. masksBelowNotification ? [BelowNotificationMask(image, banner)] : Array.Empty<Rectangle>(),
-				.. showsBanner && banner is { } shown
-					? Config.GetNotificationBannerMasks(shown, (double)image.Height / capturedArea.Height)
-					: [],
-			];
-		}
-
-		static Rectangle BelowNotificationMask(Image image, Rectangle? banner) =>
-			banner is { } shown
-				? new(0, shown.Bottom, image.Width, image.Height - shown.Bottom)
-				: throw new InvalidOperationException(
-					$"{nameof(AutomationIdBelowNotification)} masks below a banner {nameof(WaitForNotificationBanner)} "
-						+ "found, and no banner was found."
-				);
+		Rectangle[] MapToPixels(Rectangle[] regions, Image image) =>
+			ImageHelpers.MapMaskRegions(regions, capturedArea, new(image.Width, image.Height));
 
 		if (prefetchMasks)
 		{
 			action();
 		}
 
-		if (_bannerScreenshot is { } captured)
+		if (_bannerCapture is var (screen, banner))
 		{
-			_bannerScreenshot = null;
-			return screenshotManager.CompareWithBaselineAndDispose(
-				captured,
-				testStep,
-				MaskRegionsFor(captured, true),
-				masksBelowNotification
-			);
+			_bannerCapture = null;
+			// The screen behind the banner shows in the gaps its rounded corners leave inside its bounds.
+			var inset = Config.GetNotificationBannerCornerInset(App);
+			Rectangle[] bannerMasks =
+			[
+				.. MapToPixels(maskElements, screen),
+				.. ImageHelpers.GetRegionsOutside(
+					MapToPixels([Rectangle.Inflate(banner, -inset, -inset)], screen).Single(),
+					new(screen.Width, screen.Height)
+				),
+				.. Config.GetNotificationBannerMasks(
+					MapToPixels([banner], screen).Single(),
+					(double)screen.Height / capturedArea.Height
+				),
+			];
+			return screenshotManager.CompareWithBaselineAndDispose(screen, testStep, bannerMasks, true);
 		}
 
 		// A capture costs a second or two on a loaded device, so the budget buys a handful of samples,
@@ -636,7 +608,9 @@ public sealed class TestDriver(
 				continue;
 			}
 			elapsed = stopwatch.Elapsed;
-			maskRegions = previousImage is null ? MaskRegionsFor(screenshot, false) : maskRegions;
+			maskRegions = previousImage is null
+				? MapToPixels([.. maskElements, .. SystemMasks], screenshot)
+				: maskRegions;
 
 			var isStill =
 				previousImage is not null && ImageHelpers.AreImagesEqual(screenshot, previousImage, maskRegions);
@@ -795,7 +769,8 @@ public sealed class TestDriver(
 	/// <summary>
 	/// Waits until the system reports a notification banner, and then until two captures of the top of the screen
 	/// taken after that are alike, so the banner has finished sliding in. Leaves the later capture for the step's
-	/// baseline comparison, and the banner's bounds for its masks and <see cref="TapNotificationBanner"/>.
+	/// baseline comparison, which then compares only the banner, and the banner's bounds for
+	/// <see cref="TapNotificationBanner"/>.
 	/// </summary>
 	/// <exception cref="TimeoutException">
 	/// Thrown when the wait budget runs out before a banner appears, or before one that appeared holds still for two
@@ -836,8 +811,8 @@ public sealed class TestDriver(
 				if (previous is not null && ImageHelpers.AreImagesEqual(current, previous, []))
 				{
 					current.Dispose();
-					_bannerScreenshot?.Dispose();
-					_bannerScreenshot = screen;
+					_bannerCapture?.Screen.Dispose();
+					_bannerCapture = (screen, banner);
 					_notificationBanner = banner;
 					return;
 				}

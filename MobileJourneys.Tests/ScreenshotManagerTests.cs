@@ -89,6 +89,30 @@ public sealed class ScreenshotManagerTests
 	}
 
 	[Test]
+	public void GetRegionsOutsideCoversEveryPixelButTheRegions()
+	{
+		var region = new Rectangle(2, 3, 4, 5);
+
+		var outside = ImageHelpers.GetRegionsOutside(region, new Size(10, 12));
+
+		var uncovered =
+			from y in Enumerable.Range(0, 12)
+			from x in Enumerable.Range(0, 10)
+			where !outside.Any(r => r.Contains(x, y))
+			select new Point(x, y);
+		_ = uncovered
+			.Should()
+			.Equal(from y in Enumerable.Range(3, 5) from x in Enumerable.Range(2, 4) select new Point(x, y));
+	}
+
+	[Test]
+	public void GetRegionsOutsideLeavesOutTheSidesTheRegionReaches() =>
+		_ = ImageHelpers
+			.GetRegionsOutside(new Rectangle(0, 0, 10, 5), new Size(10, 12))
+			.Should()
+			.Equal(new Rectangle(0, 5, 10, 7));
+
+	[Test]
 	public void MapMaskRegionsReturnsInputUnchangedWhenNoRegions()
 	{
 		var regions = Array.Empty<Rectangle>();

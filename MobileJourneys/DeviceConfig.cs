@@ -417,6 +417,14 @@ public abstract record DeviceConfig(
 	/// <returns>The banner, in the window's coordinates, or <c>null</c> when none is showing.</returns>
 	internal abstract Rectangle? FindNotificationBanner(AppiumDriver driver);
 
+	/// <summary>
+	/// Measures how far in from its bounds a notification banner's rounded corners no longer leave a gap, so that a
+	/// rectangle moved in by this much on every side lies wholly on the banner.
+	/// </summary>
+	/// <param name="driver">The session on the device.</param>
+	/// <returns>The distance, in the window's coordinates.</returns>
+	internal abstract int GetNotificationBannerCornerInset(AppiumDriver driver);
+
 	/// <summary>Lists the parts of a notification banner left out when a capture showing it is compared.</summary>
 	/// <param name="banner">The banner, in screenshot pixels.</param>
 	/// <param name="screenScale">Screenshot pixels per viewport unit.</param>

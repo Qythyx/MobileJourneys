@@ -51,6 +51,13 @@ public sealed record IosDeviceConfig(
 
 	/// <inheritdoc/>
 	/// <remarks>
+	/// A corner of radius r is clear of a rectangle moved in by r × (1 - 1/√2). iOS rounds the banner by about 25pt,
+	/// which needs 8pt, and starts its text 14pt in.
+	/// </remarks>
+	internal override int GetNotificationBannerCornerInset(AppiumDriver driver) => 9;
+
+	/// <inheritdoc/>
+	/// <remarks>
 	/// With <see cref="MasksNotificationBannerAppIcon"/> set, leaves out the column holding the app icon, from
 	/// a little left of the icon to a little right of it, over the banner's full height.
 	/// </remarks>

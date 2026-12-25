@@ -64,6 +64,21 @@ internal static class ImageHelpers
 		];
 	}
 
+	/// <summary>Lists the regions that together cover everything in an image outside one region.</summary>
+	/// <param name="region">The region left uncovered, inside the image.</param>
+	/// <param name="imageSize">The size of the image.</param>
+	/// <returns>The regions, none of them empty.</returns>
+	internal static Rectangle[] GetRegionsOutside(Rectangle region, System.Drawing.Size imageSize) =>
+		[
+			.. new[]
+			{
+				Rectangle.FromLTRB(0, 0, imageSize.Width, region.Top),
+				Rectangle.FromLTRB(0, region.Bottom, imageSize.Width, imageSize.Height),
+				Rectangle.FromLTRB(0, region.Top, region.Left, region.Bottom),
+				Rectangle.FromLTRB(region.Right, region.Top, imageSize.Width, region.Bottom),
+			}.Where(static r => r.Width > 0 && r.Height > 0),
+		];
+
 	/// <summary>
 	/// Stores mask regions in an image's PNG text metadata so they travel inside the baseline
 	/// PNG. No-op when <paramref name="regions"/> is empty. Regions are in pixel coordinates.

@@ -142,8 +142,8 @@ public static class MyAppDeviceConfigs
   baseline by more than `ColorTolerance`, the sum of the red, green and blue differences. Android
   renders less consistently, so it usually needs a larger tolerance.
 - A notification banner needs no configuration: `WaitForNotification` asks the system where the
-  banner is and then waits for it to finish sliding in. A step that compares only the banner masks
-  everything below it with the mask ID `TestDriver.AutomationIdBelowNotification`.
+  banner is and then waits for it to finish sliding in. Its step compares only the banner, without
+  its outer edge, where the screen behind shows past the rounded corners.
 - `MasksNotificationBannerAppIcon` on an iOS device config leaves the app icon out of every
   comparison of a banner capture, while its text and layout are still compared:
   `new IosDeviceConfig(...) { MasksNotificationBannerAppIcon = true }`. Set it for an app that
