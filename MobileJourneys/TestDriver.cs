@@ -173,7 +173,7 @@ public sealed class TestDriver(
 	{
 		if (Config.IsFoldable)
 		{
-			RelaunchAppOnScreen(environment, Screen);
+			RelaunchAppOnScreen(environment, Screen, static () => { });
 		}
 		else
 		{
@@ -192,14 +192,15 @@ public sealed class TestDriver(
 
 	/// <summary>
 	/// Terminates the app and launches it on a screen of a phone that folds, as <see cref="RelaunchApp"/> does:
-	/// takes the app off the split screen before terminating it, folds or unfolds the phone before the launch, so
-	/// the app starts on that screen, and once the app is up puts it on the split screen when that is the one
-	/// asked for.
+	/// takes the app off the split screen before terminating it, and folds or unfolds the phone before the launch, so
+	/// the app starts on that screen. To put the app on the split screen, launches it on the inner screen, and splits
+	/// that once the app has shown its first screen and holds still.
 	/// </summary>
 	/// <param name="environment">The environment to launch the app with.</param>
 	/// <param name="screen">The screen to launch the app on.</param>
+	/// <param name="waitForFirstScreen">Waits until the app shows its first screen; called only before a split.</param>
 	/// <exception cref="InvalidOperationException">The device config's phone doesn't fold.</exception>
-	internal void RelaunchAppOnScreen(IJourneyEnvironment environment, FoldableScreen screen)
+	internal void RelaunchAppOnScreen(IJourneyEnvironment environment, FoldableScreen screen, Action waitForFirstScreen)
 	{
 		ThrowUnlessFoldable();
 		var measuredScreen = _screen;
@@ -222,16 +223,54 @@ public sealed class TestDriver(
 		}
 
 		LaunchApp(environment);
-		if (screen is FoldableScreen.Split)
-		{
-			Config.SwitchScreen(App, deviceId, launchScreen, screen);
-			WaitUntilAppIsSettled();
-		}
-
-		_screen = screen;
-		if (measuredScreen != screen)
+		_screen = launchScreen;
+		if (measuredScreen != launchScreen)
 		{
 			RemeasureScreen();
+		}
+
+		if (screen is FoldableScreen.Split)
+		{
+			// An app can keep what it loaded at the size it had then, such as a scaled photo. Splitting it while it is
+			// still loading would make its screenshots depend on which came first.
+			waitForFirstScreen();
+			WaitUntilScreenIsStill();
+			SwitchScreen(screen);
+		}
+	}
+
+	/// <summary>
+	/// Waits until two captures in a row are alike, leaving out the status bar and the home indicator.
+	/// </summary>
+	/// <exception cref="TimeoutException">The screen was still changing when the wait budget ran out.</exception>
+	private void WaitUntilScreenIsStill()
+	{
+		var capturedArea = Config.GetCapturedArea(App, Screen);
+		Image<Rgb24>? previous = null;
+		try
+		{
+			WaitUntil(
+				WaitKind.Screen,
+				() =>
+				{
+					var current = Config.CaptureScreen(App, GetDeviceId(), Screen, false);
+					var isStill =
+						previous is not null
+						&& ImageHelpers.AreImagesEqual(
+							current,
+							previous,
+							ImageHelpers.MapMaskRegions(SystemMasks, capturedArea, new(current.Width, current.Height))
+						);
+					previous?.Dispose();
+					previous = current;
+					return isStill;
+				},
+				"The screen did not hold still"
+			);
+		}
+		finally
+		{
+			previous?.Dispose();
 		}
 	}
 

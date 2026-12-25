@@ -43,7 +43,11 @@ internal static class JourneyRunner
 					driver.ClearAppLogs();
 					if (journey.Root is FoldableJourneyDefinition foldable)
 					{
-						driver.RelaunchAppOnScreen(prepared, foldable.StartingScreen);
+						driver.RelaunchAppOnScreen(
+							prepared,
+							foldable.StartingScreen,
+							() => ProcessExpectations(driver, foldable.InitialExpect)
+						);
 					}
 					else
 					{

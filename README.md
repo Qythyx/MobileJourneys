@@ -425,8 +425,10 @@ public static IReadOnlyList<JourneyDefinition> All => [Login, Home, HomeFromOute
 
 Before each journey, the runner takes the app off the split screen if it is there, then folds or
 opens the phone if that doesn't match the journey's starting screen, and only then launches the app,
-since an app may lay itself out for the screen it starts on. A journey that starts on the split
-screen is split once the app is up.
+since an app may lay itself out for the screen it starts on. For a journey that starts on the split
+screen, the app is launched on the inner screen, which is split once the expectations for the first
+screen hold and the screen has stopped changing. Those expectations are checked again after the
+split, so they must hold on both screens.
 
 Each journey runs only on its kind of phone: one from `FoldableDefinition` only on the device
 configs that set `IsFoldable`, and one from `Definition` only on the others. The screenshot viewer
