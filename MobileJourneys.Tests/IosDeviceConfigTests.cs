@@ -187,6 +187,18 @@ public sealed class IosDeviceConfigTests
 			.Should()
 			.Equal(new Rectangle(left, 176, width, 236));
 
+	[TestCase(true, FoldableScreen.Inner)]
+	[TestCase(true, FoldableScreen.Split)]
+	[TestCase(false, FoldableScreen.Inner)]
+	public void GetStatusBarMaskIsEmptyExceptOnTheOuterScreenOfAPhoneThatFolds(
+		bool isFoldable,
+		FoldableScreen screen
+	) =>
+		_ = (TestDeviceConfigs.Ios with { IsFoldable = isFoldable })
+			.GetStatusBarMask(null!, screen)
+			.IsEmpty.Should()
+			.BeTrue();
+
 	[Test]
 	public void GetNotificationBannerMasksLeavesTheAppIconInUnlessAsked() =>
 		_ = TestDeviceConfigs.Ios.GetNotificationBannerMasks(new Rectangle(24, 176, 1000, 236), 3).Should().BeEmpty();

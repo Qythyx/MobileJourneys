@@ -74,19 +74,28 @@ public sealed record IosDeviceConfig(
 	}
 
 	/// <inheritdoc/>
+	internal override Rectangle? FindNotificationBanner(AppiumDriver driver) =>
+		FindInSpringBoard(driver, MobileBy.AccessibilityId("NotificationShortLookView")) is [var banner, ..]
+			? banner
+			: null;
+
+	/// <summary>
+	/// Finds elements that belong to SpringBoard, the process that draws the system's UI, rather than to the app.
+	/// </summary>
 	/// <remarks>
-	/// The banner belongs to SpringBoard rather than the app, so the session's queries go to SpringBoard while
-	/// it is looked for, and afterwards to whichever app is active again, as the session starts with.
+	/// The session's queries go to SpringBoard meanwhile, and afterwards to whichever app is active again, as the
+	/// session starts with.
 	/// </remarks>
-	internal override Rectangle? FindNotificationBanner(AppiumDriver driver)
+	/// <param name="driver">The session on the device.</param>
+	/// <param name="by">The elements to find.</param>
+	/// <returns>The elements' frames, in the window's coordinates.</returns>
+	private static Rectangle[] FindInSpringBoard(AppiumDriver driver, By by)
 	{
 		var ios = (IOSDriver)driver;
 		ios.SetSetting(DefaultActiveApplicationSetting, SpringBoardBundleId);
 		try
 		{
-			return driver.FindElements(MobileBy.AccessibilityId("NotificationShortLookView")) is [var banner, ..]
-				? new Rectangle(banner.Location, banner.Size)
-				: null;
+			return [.. driver.FindElements(by).Select(static element => new Rectangle(element.Location, element.Size))];
 		}
 		finally
 		{
@@ -537,10 +546,35 @@ public sealed record IosDeviceConfig(
 
 	private const int HostToolBuildTimeoutSeconds = 60;
 
-	// iOS can't be asked where the status bar is, since on a simulator that folds it sits in a corner and the height
-	// reported for it is taller than the screen. Nothing is masked, because OnBeforeTests fixes what the status bar
-	// shows.
-	internal override int GetStatusBarMaskHeight(AppiumDriver driver) => 0;
+	/// <inheritdoc/>
+	/// <remarks>
+	/// Leaves out the status bar only on the outer screen of a simulator that folds, where it lies over the app's
+	/// content. iOS draws it in black or white to suit that content, and can keep the color it chose for content that
+	/// has since moved, so the same screen shows it in either. Elsewhere nothing is left out, because
+	/// <see cref="OnBeforeTests"/> fixes what the status bar shows.
+	/// </remarks>
+	internal override Rectangle GetStatusBarMask(AppiumDriver driver, FoldableScreen screen)
+	{
+		if (!IsFoldable || screen is not FoldableScreen.Outer)
+		{
+			return Rectangle.Empty;
+		}
+
+		// SpringBoard has a status bar element for each of the phone's displays, each as large as its display. The part
+		// of the display that the status bar takes up is the element two levels inside.
+		var window = driver.Manage().Window.Size;
+		var statusBars = FindInSpringBoard(
+			driver,
+			MobileBy.IosClassChain(
+				$"**/XCUIElementTypeStatusBar[`rect.width == {window.Width} AND rect.height == {window.Height}`]/XCUIElementTypeOther/XCUIElementTypeOther"
+			)
+		);
+		return statusBars is [var statusBar]
+			? statusBar
+			: throw new InvalidOperationException(
+				$"SpringBoard reported {statusBars.Length} status bar areas on the outer screen of {Name}, not one."
+			);
+	}
 
 	// Can't probe the home indicator height from Appium — hardcode the standard 34pt.
 	internal override int GetHomeIndicatorMaskHeight(string deviceId) => 34;
