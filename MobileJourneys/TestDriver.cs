@@ -85,7 +85,7 @@ public sealed class TestDriver(
 	{
 		get =>
 			field ??= [
-				.. new Rectangle[] { GetStatusBarMask(), GetHomeIndicatorMask() }.Where(static rect =>
+				.. new Rectangle[] { Config.GetStatusBarMask(App, Screen), GetHomeIndicatorMask() }.Where(static rect =>
 					rect.Width > 0 && rect.Height > 0
 				),
 			];
@@ -938,10 +938,6 @@ public sealed class TestDriver(
 	/// the current app launch. Maps to <c>adb logcat -c</c> on Android; no-op on iOS.
 	/// </summary>
 	public void ClearAppLogs() => Config.ClearAppLogs(GetDeviceId());
-
-	/// <summary>Measures the band across the top of the window left out of comparisons for the status bar.</summary>
-	private Rectangle GetStatusBarMask() =>
-		new(0, 0, App.Manage().Window.Size.Width, Config.GetStatusBarMaskHeight(App));
 
 	/// <summary>
 	/// Measures the band across the bottom of the window left out of comparisons for the home indicator or navigation

@@ -402,9 +402,11 @@ public abstract record DeviceConfig(
 	internal virtual Rectangle GetCapturedArea(AppiumDriver driver, FoldableScreen screen) =>
 		new(System.Drawing.Point.Empty, driver.Manage().Window.Size);
 
-	/// <summary>Measures the height of the band left out of comparisons at the top for the status bar; 0 for no band.</summary>
+	/// <summary>Finds the area left out of comparisons for the status bar.</summary>
 	/// <param name="driver">The session on the device.</param>
-	internal abstract int GetStatusBarMaskHeight(AppiumDriver driver);
+	/// <param name="screen">The screen the app is on.</param>
+	/// <returns>The area, in the window's coordinates; empty to leave nothing out.</returns>
+	internal abstract Rectangle GetStatusBarMask(AppiumDriver driver, FoldableScreen screen);
 
 	/// <summary>
 	/// Measures the height of the band left out of comparisons at the bottom for the home indicator or navigation bar.

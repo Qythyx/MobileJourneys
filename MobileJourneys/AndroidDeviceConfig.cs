@@ -674,8 +674,11 @@ public sealed partial record AndroidDeviceConfig(
 	/// </summary>
 	private const int ScreenCaptureTimeoutSeconds = 15;
 
-	internal override int GetStatusBarMaskHeight(AppiumDriver driver) =>
-		driver.GetDict("mobile: getSystemBars").GetDict("statusBar").GetInt("height");
+	internal override Rectangle GetStatusBarMask(AppiumDriver driver, FoldableScreen screen)
+	{
+		var statusBar = driver.GetDict("mobile: getSystemBars").GetDict("statusBar");
+		return new(statusBar.GetInt("x"), statusBar.GetInt("y"), statusBar.GetInt("width"), statusBar.GetInt("height"));
+	}
 
 	// Appium reports the navigation bar as the window that draws it, which on a large screen is the taskbar's
 	// window, far taller than the band the bar takes from the app. The band is the bar's inset.

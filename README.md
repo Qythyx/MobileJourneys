@@ -151,8 +151,10 @@ public static class MyAppDeviceConfigs
   switch. It assumes a left-to-right layout. Android needs no such option: its notification shows
   the small icon the app picks.
 - Each iOS session fixes what the simulator's status bar shows (its time, battery and signal) with
-  `xcrun simctl status_bar override`, so the status bar is compared rather than masked. The override
-  stays on the simulator after the run.
+  `xcrun simctl status_bar override`, so the status bar is compared rather than masked. The outer
+  screen of a phone that folds is the exception: its status bar is masked, because iOS picks black or
+  white for the clock and symbols and can show either on the same screen. The override stays on the
+  simulator after the run.
 - `HasThreeButtonNavigation` on an Android device config switches its emulators to the Back, Home and
   Recents buttons: `new AndroidDeviceConfig(...) { HasThreeButtonNavigation = true }`. Their bar is
   then compared rather than masked, so a screenshot shows whether the app draws correctly behind it.
